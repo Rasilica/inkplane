@@ -38,14 +38,28 @@ function projectData(){
  if(Object.keys(assets).length)project={...project,assets}
  return project
 }
+// The editor replaces doc on edits. Do not retain a large buffer just for a later save.
+const encodedProjects=new WeakMap()
 function projectBytes(project=projectData()){
+ const reusable=project===doc&&doc.layers.length>=10000&&typeof WeakRef==='function'
+ const previous=reusable&&encodedProjects.get(project)?.deref()
+ if(previous)return previous
  const encoder=new TextEncoder()
- let bytes=encoder.encode(JSON.stringify(project))
- if(bytes.length>maxProjectBytes){
-  const defaults={hidden:false,bold:false,text:'',stroke:0}
-  bytes=encoder.encode(JSON.stringify(project,(k,v)=>Object.hasOwn(defaults,k)&&defaults[k]===v?undefined:v))
+ function encode(json){
+  // UTF-8 cannot be shorter than the UTF-16 code unit count.
+  if(json.length>maxProjectBytes)return
+  const bytes=encoder.encode(json)
+  if(bytes.length<=maxProjectBytes)return bytes
  }
- if(bytes.length>maxProjectBytes)throw Error('size')
+ let bytes=encode(JSON.stringify(project))
+ if(!bytes){
+  // Match Rust's serde defaults. Zero opacity is meaningful.
+  const defaults={hidden:false,bold:false,text:'',stroke:0,rotation:0,flipX:false,flipY:false,
+   opacity:null,mask:'',gradient:null,shadow:0,blur:0,font:'',tracking:0,leading:null,fontSize:null,alignText:''}
+  bytes=encode(JSON.stringify(project,(k,v)=>Object.hasOwn(defaults,k)&&defaults[k]===v?undefined:v))
+ }
+ if(!bytes)throw Error('size')
+ if(reusable)encodedProjects.set(project,new WeakRef(bytes))
  return bytes
 }
 function save(){

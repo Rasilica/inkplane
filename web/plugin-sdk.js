@@ -6,6 +6,8 @@ function createPlugin(name,set){
  for(const [key,value] of Object.entries(set)){
   if(key==='font'&&['system-ui','sans-serif','serif','monospace'].includes(value))continue
   if(key==='alignText'&&['left','center','right'].includes(value))continue
+  if(key==='fontSize'&&Number.isInteger(value)&&value>=1&&value<=1024)continue
+  if(key==='leading'&&Number.isInteger(value)&&value>=50&&value<=300)continue
   if(key==='tracking'&&Number.isInteger(value)&&Math.abs(value)<=100)continue
   if(key==='rotation'&&Number.isInteger(value)&&Math.abs(value)<=360)continue
   if((key==='flipX'||key==='flipY')&&typeof value==='boolean')continue

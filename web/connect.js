@@ -111,15 +111,16 @@ function role(edit){
 }
 function leaveRoom(){
  const pc=peer
- const wasShared=!!shared
+ const last=shared
  shared=null
  peer=wire=null
  clearTimeout(pc?.recoveryTimer)
  pc?.close()
  role(true)
- if(wasShared){
+ if(last){
   const dirty=$('dirty').hidden
   apply({open:doc},selection)
+  offline=last?.token?{token:last.token,host:last.host,id:documentId,base:doc,last:last.last,pending:last.pending}:null
   $('dirty').hidden=dirty
   if(!dirty)scheduleBackup()
  }
@@ -128,6 +129,7 @@ function leaveRoom(){
  if(pc)notice('연결을 종료했습니다. 각자 파일을 저장하세요.')
 }
 function sendState(cmd){
+ if(offline&&cmd&&!receiving&&!(cmd.move||cmd.set||cmd.visibility!==undefined))offline=null
  if(!live()||!writer||receiving)return
  if(doc.layers.some(l=>l.image))return leaveRoom()
  if(shared)return publishLayers(cmd)
@@ -143,6 +145,11 @@ function sendBody(body){
   wire.send('end')
  }catch{leaveRoom()}
 }
+function canReplaceForJoin(){
+ if($('dirty').hidden||$('autosave').dataset.state==='saved')return true
+ alert('협업에 참여하기 전에 현재 문서를 저장하고 저장 완료를 확인하세요.')
+ return false
+}
 function bindChannel(channel,host){
  if(wire){channel.close();return}
  if(!['inkplane','inkplane-parallel-v2'].includes(channel.label)){channel.close();return}
@@ -153,6 +160,7 @@ function bindChannel(channel,host){
  channel.onclose=channel.onerror=()=>{if(channel===wire)leaveRoom()}
  channel.onopen=()=>{
   if(channel!==wire)return
+  if(!host&&!canReplaceForJoin())return leaveRoom()
   if(drag||draft.length||$('boards').length!==1||doc.layers.some(l=>l.image)||
      !confirm(host?'현재 프레임 전체를 상대에게 보낼까요?':'현재 문서를 상대의 문서로 교체할까요?'))return leaveRoom()
   if(parallel&&host&&!fixedFrame(doc)){leaveRoom();alert('그룹, 연결, 자동 배치가 없는 프레임을 선택하세요.');return}
@@ -160,9 +168,12 @@ function bindChannel(channel,host){
   flushBackup()
   document.querySelectorAll('dialog[open]').forEach(d=>d.close())
   role(host)
-  if(host&&parallel)sendBody(JSON.stringify({properties:doc}))
+  const token=host&&parallel?newDocumentId():null
+  const resume=offline?.host&&offline.id===documentId?offline.token:null
+  if(!parallel)offline=null
+  if(host&&parallel)sendBody(JSON.stringify({properties:doc,token,resume,received:resume?offline.last:0}))
   else if(host)sendState()
-  if(host&&parallel&&live())startParallel(true)
+  if(host&&parallel&&live())startParallel(true,token)
  }
  channel.onmessage=({data})=>{
   if(channel!==wire)return
@@ -188,9 +199,16 @@ function bindChannel(channel,host){
    const frame=parallel?message.properties:message
    if(frame.version!==1||!Array.isArray(frame.layers)||frame.layers.some(l=>l.image))throw Error()
    if(parallel&&!fixedFrame(frame))throw Error()
-   if(!apply({open:frame},-1))throw Error()
+   const next=parallel?mergeOffline(frame,message.resume,message.received):frame
+   if(!apply({open:next},-1))throw Error()
    if(!synced){documentId=newDocumentId();$('title').value='Inkplane — Shared'}
-   if(parallel)startParallel(false)
+   if(parallel){
+    startParallel(false,typeof message.token==='string'&&/^[a-f0-9]{32}$/.test(message.token)?message.token:null,Number.isSafeInteger(message.received))
+    if(next!==frame){
+     shared.previous=frame
+     publishLayers({})
+    }
+   }
    synced=true
    $('dirty').hidden=false
    scheduleBackup()
@@ -230,6 +248,10 @@ async function signal(invite){
    if(value.length>32000)throw Error()
    const {type,sdp}=JSON.parse(value)
    if(type!==(peer?'answer':'offer')||typeof sdp!=='string'||/^m=(?!application )/m.test(sdp))throw Error()
+   if(type==='offer'){
+    await flushBackup()
+    if(peer||$('signalIn').value!==value||!canReplaceForJoin())return
+   }
    const pc=peer||createPeer()
    if(type==='offer')pc.ondatachannel=e=>{if(peer===pc)bindChannel(e.channel,false)}
    await pc.setRemoteDescription({type,sdp})

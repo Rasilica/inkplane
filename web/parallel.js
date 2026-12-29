@@ -1,9 +1,44 @@
 // Initial IDs are negative. New layers sort by logical time, then author.
-let shared
+let shared,offline
 const layerFields=['x','y','w','h','color','stroke','hidden','text','bold','jump','points','open','boolean']
 const styleDefaults={rotation:0,flipX:false,flipY:false,opacity:null,mask:'',gradient:null,shadow:0,blur:0,font:'',tracking:0,leading:null,fontSize:null,alignText:''}
-function startParallel(host){
- shared={host,ids:doc.layers.map((_,i)=>i-doc.layers.length),last:0,clock:0,versions:new Map(),previous:doc}
+// Only merge when both tabs retained the same layer order and invitation history.
+function mergeOffline(frame,resume,received){
+ if(!offline||offline.host||!resume||offline.token!==resume||!fixedFrame(doc)||
+    offline.id!==documentId||doc.layers.length!==frame.layers.length)return frame
+ // Recover the common base even if the last acknowledgement was lost.
+ const bases=new Map()
+ for(const [stamp,edits] of offline.pending){
+  if(!Number.isSafeInteger(received)||stamp<=received)continue
+  for(const [i,key,value] of edits){
+   const base=bases.get(i)??{...offline.base.layers[i]}
+   if(Object.hasOwn(styleDefaults,key))base.style={...styleDefaults,...base.style,[key]:value}
+   else base[key]=value
+   bases.set(i,base)
+  }
+ }
+ const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
+ function merge(base,local,remote,keys){
+  const result={...remote}
+  for(const key of keys){
+   if(!equal(base[key],remote[key])||equal(base[key],local[key]))continue
+   if(local[key]===undefined)delete result[key]
+   else result[key]=local[key]
+  }
+  return result
+ }
+ const layers=frame.layers.map((remote,i)=>{
+  const base=bases.get(i)??offline.base.layers[i],local=doc.layers[i]
+  const result=merge(base,local,remote,layerFields)
+  if(!equal(base.style,local.style))result.style=merge(base.style??styleDefaults,local.style??styleDefaults,remote.style??styleDefaults,Object.keys(styleDefaults))
+  return result
+ })
+ if(equal(layers,frame.layers)||!confirm('전달되지 않은 수정과 연결이 끊긴 동안 바꾼 속성을 상대에게 보낼까요? 충돌하면 초대자의 값이 유지됩니다.'))return frame
+ return {...frame,layers}
+}
+function startParallel(host,token,confirmEdits=false){
+ offline=null
+ shared={host,token,confirmEdits,pending:[],ids:doc.layers.map((_,i)=>i-doc.layers.length),last:0,clock:0,versions:new Map(),previous:doc}
  $('undo').disabled=$('redo').disabled=true
  role(true)
 }
@@ -34,9 +69,11 @@ function drawPeer(){
  ctx.restore()
 }
 function publishLayers(cmd){
- const changes=[]
+ const changes=[],edits=[]
  const stamp=2*(shared.clock+1)+Number(shared.host)
  if(cmd.insert||cmd.delete){
+  shared.token=null
+  shared.pending=[]
   const removed=new Set(cmd.delete?.map(i=>shared.ids[i]))
   shared.ids=shared.ids.filter(id=>!removed.has(id))
   if(cmd.insert)shared.ids.push(stamp)
@@ -51,6 +88,10 @@ function publishLayers(cmd){
   if(layer===old)return
   const delta={}
   function record(key,value){
+   if(shared.confirmEdits&&shared.token){
+    const before=Object.hasOwn(styleDefaults,key)?(old.style??styleDefaults)[key]:old[key]
+    edits.push([i,key,before])
+   }
    delta[key]=value
    shared.versions.set(shared.ids[i]+':'+key,stamp)
   }
@@ -66,10 +107,27 @@ function publishLayers(cmd){
  shared.previous=doc
  if(changes.length){
   shared.clock++
-  sendBody(JSON.stringify({stamp,changes}))
+  if(edits.length){
+   shared.pending.unshift([stamp,edits])
+   // Bound recovery history if the host stops acknowledging edits.
+   if(shared.pending.length>256||shared.pending.reduce((n,[,batch])=>n+batch.length,0)>32768)return leaveRoom()
+  }
+  sendBody(JSON.stringify({stamp,changes,confirmEdits:!!edits.length}))
  }
 }
-function receiveLayers({stamp,changes=[],remove=[],add,presence:remote}){
+function receiveLayers(message){
+ const {ack,confirmEdits,stamp}=message
+ if(ack!==undefined){
+  if(!shared.confirmEdits||!Number.isSafeInteger(ack)||ack<2||ack%2||ack>shared.clock*2)throw Error()
+  shared.pending=shared.pending.filter(([s])=>s>ack)
+  return
+ }
+ applyLayers(message)
+ if(message.presence)return
+ shared.last=stamp
+ if(confirmEdits===true&&shared.host)sendBody(JSON.stringify({ack:stamp}))
+}
+function applyLayers({stamp,changes=[],remove=[],add,presence:remote}){
  if(remote){
   const {point,ids}=remote
   if(!Array.isArray(ids)||ids.length>128||!ids.every(Number.isSafeInteger)||
@@ -80,8 +138,8 @@ function receiveLayers({stamp,changes=[],remove=[],add,presence:remote}){
  }
  if(!Number.isSafeInteger(stamp)||stamp<=shared.last||stamp<2||stamp>2**40||stamp%2===Number(shared.host)||
     !Array.isArray(changes)||!Array.isArray(remove)||!remove.every(Number.isSafeInteger))throw Error()
- shared.last=stamp
  const selected=new Set(Array.from(selection,i=>shared.ids[i]))
+ if(add||remove.length){shared.token=null;shared.pending=[]}
  const removed=new Set(remove)
  const ids=shared.ids.filter(id=>!removed.has(id))
  const layers=doc.layers.filter((_,i)=>!removed.has(shared.ids[i])),updated=[]
@@ -115,6 +173,10 @@ function receiveLayers({stamp,changes=[],remove=[],add,presence:remote}){
  const next=ids.flatMap((id,i)=>selected.has(id)&&!layers[i].hidden?[i]:[])
  if(!apply({open:{...doc,layers}},next))throw Error()
  for(const id of updated)shared.versions.set(id,stamp)
+ if(shared.pending.length){
+  const replaced=new Set(updated)
+  shared.pending=shared.pending.map(([s,edits])=>[s,edits.filter(([i,key])=>!replaced.has(ids[i]+':'+key))])
+ }
  shared.previous=doc
  $('dirty').hidden=false
  scheduleBackup()

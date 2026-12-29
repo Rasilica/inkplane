@@ -21,14 +21,14 @@ const result=await p.evaluate(async()=>{
  apply({open:{...blank(),layers:Array(26000).fill(l)}},-1)
  changeFrame('copyframe')
  const copy=$('boards').length===1
- const file=new File([JSON.stringify({...blank(),layers:Array(50000).fill(l)})],'input.json')
+ const file=new File([JSON.stringify({...blank(),layers:Array(50000).fill({...l,style:{opacity:0}})})],'input.json')
  await readProject(file)
  let compact=false
  try{
   const saved=new File([projectBytes()],'compact.json')
   apply({open:example()},-1)
   await readProject(saved)
-  compact=doc.layers.length===50000&&doc.layers.at(-1).text===l.text
+  compact=doc.layers.length===50000&&doc.layers.at(-1).text===l.text&&doc.layers.at(-1).style.opacity===0
  }catch{}
  replaceDocument(blank(),'same')
  transaction=old

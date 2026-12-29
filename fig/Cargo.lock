@@ -354,6 +354,7 @@ dependencies = [
  "grafta-schema",
  "inkplane",
  "serde_json",
+ "sha1",
 ]
 
 [[package]]

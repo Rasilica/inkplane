@@ -10,6 +10,7 @@ From the source root, run `node tests/sdk.cjs` to check the same property valida
 | stroke, opacity, shadow, blur | Integers 0–128, 0–100, 0–64, 0–64 respectively |
 | rotation, tracking | Integers −360 to 360 and −100 to 100 |
 | flipX, flipY | Boolean |
+| fontSize, leading | Integers 1–1024 px and 50–300% respectively |
 | font | serif, sans-serif, system-ui, monospace |
 | alignText | left, center, right |
 

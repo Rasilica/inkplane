@@ -15,3 +15,4 @@ serde_json = "1"
 kiwi = { package = "grafta-kiwi", version = "=0.7.1" }
 schema = { package = "grafta-schema", version = "=0.7.1" }
 base64 = "0.22"
+sha1 = "0.10.7"

@@ -1,4 +1,6 @@
 {
+  "전달되지 않은 수정과 연결이 끊긴 동안 바꾼 속성을 상대에게 보낼까요? 충돌하면 초대자의 값이 유지됩니다.": "Send undelivered and offline property edits to your peer? The host wins conflicts.",
+  "협업에 참여하기 전에 현재 문서를 저장하고 저장 완료를 확인하세요.": "Save your document and confirm the download before joining.",
   "실행 취소 (⌘Z)": "Undo (⌘Z)",
   "다시 실행 (⇧⌘Z)": "Redo (⇧⌘Z)",
   "문서 이름": "Document name",

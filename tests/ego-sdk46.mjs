@@ -4,7 +4,7 @@ await p.reload()
 console.log(await p.evaluate(()=>{
  choose(17)
  const before=JSON.stringify(pick())
- const set={font:"serif",tracking:-2,alignText:"right",rotation:-45,flipX:true,flipY:false,gradient:'#00aaff'}
+ const set={font:"serif",fontSize:32,leading:145,tracking:-2,alignText:"right",rotation:-45,flipX:true,flipY:false,gradient:'#00aaff'}
  install({version:1,name:'Tilt',set})
  $('plugins').click()
  $('runPlugin').click()

@@ -19,7 +19,10 @@ async function wasmPlugin(file){
     i+=size
    }
    const mod=new WebAssembly.Module(data)
-   const rgb=new WebAssembly.Instance(mod).exports.color()
+   if(WebAssembly.Module.exports(mod).some(e=>!(e.kind==='function'&&e.name==='color'||e.kind==='memory'&&e.name==='memory')))throw Error()
+   const {color}=new WebAssembly.Instance(mod).exports
+   if(typeof color!=='function'||color.length!==0)throw Error()
+   const rgb=color()
    postMessage(Number.isInteger(rgb)&&rgb>=0&&rgb<=0xffffff?rgb:null)
   }catch{postMessage(null)}
  }
