@@ -1,0 +1,383 @@
+<!doctype html>
+<!-- Lucian UX/UI Prompt #479 · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/#479 -->
+<html lang="ko" data-type="software">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="page-type" content="software">
+<meta name="site-kind" content="software">
+<title>Inkplane — 오프라인 디자인 편집기</title>
+<meta name="description" content="포스터와 앱 화면을 디자인하는 무료 오픈소스 편집기. HTML 파일 하나로 오프라인에서 작업하세요.">
+<style>
+/* Lucian UX/UI Prompt theme tokens · MIT License (c) 2026 Seokwoooo · https://lucianlabs.dev/uxui-prompt/
+   Every element reads its colors from these --ux-* tokens and uses the .ux base rules below. */
+:root{
+  color-scheme:light;
+  --ux-page:#F4F2EE;
+  --ux-surface:#FFFFFF;
+  --ux-surface-2:#F5F3EF;
+  --ux-surface-3:#EAE7E1;
+  --ux-ink:#16151B;
+  --ux-ink-2:#57535F;
+  --ux-ink-3:#8E8A97;
+  --ux-line:rgba(22,21,27,.09);
+  --ux-line-2:rgba(22,21,27,.17);
+  --ux-accent:#6A57F2;
+  --ux-accent-2:#2F8FE0;
+  --ux-accent-soft:rgba(106,87,242,.12);
+  --ux-accent-ink:#FFFFFF;
+  --ux-mint:#119C72;
+  --ux-warn:#D6731E;
+  --ux-danger:#D93A55;
+  --ux-glass:rgba(255,255,255,.58);
+  --ux-glass-line:rgba(255,255,255,.85);
+  --ux-shadow:rgba(40,30,80,.14);
+  --ux-shadow-strong:rgba(40,30,80,.3);
+  --ux-grad:linear-gradient(120deg,#7B61FF,#3D8BFF 55%,#1FB89A);
+  --ux-ease:cubic-bezier(.2,.8,.2,1);
+  --ux-spring:cubic-bezier(.34,1.45,.64,1);
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --ux-page:#07080D;
+    --ux-surface:#13141C;
+    --ux-surface-2:#1A1B25;
+    --ux-surface-3:#252632;
+    --ux-ink:#F4F0E8;
+    --ux-ink-2:rgba(244,240,232,.68);
+    --ux-ink-3:rgba(244,240,232,.42);
+    --ux-line:rgba(255,255,255,.08);
+    --ux-line-2:rgba(255,255,255,.16);
+    --ux-accent:#B7A4FF;
+    --ux-accent-2:#7DB4FF;
+    --ux-accent-soft:rgba(183,164,255,.15);
+    --ux-accent-ink:#0B0C12;
+    --ux-mint:#7EE8C0;
+    --ux-warn:#FFB26B;
+    --ux-danger:#FF7D8C;
+    --ux-glass:rgba(255,255,255,.07);
+    --ux-glass-line:rgba(255,255,255,.18);
+    --ux-shadow:rgba(0,0,0,.45);
+    --ux-shadow-strong:rgba(0,0,0,.72);
+    --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --ux-page:#07080D;
+  --ux-surface:#13141C;
+  --ux-surface-2:#1A1B25;
+  --ux-surface-3:#252632;
+  --ux-ink:#F4F0E8;
+  --ux-ink-2:rgba(244,240,232,.68);
+  --ux-ink-3:rgba(244,240,232,.42);
+  --ux-line:rgba(255,255,255,.08);
+  --ux-line-2:rgba(255,255,255,.16);
+  --ux-accent:#B7A4FF;
+  --ux-accent-2:#7DB4FF;
+  --ux-accent-soft:rgba(183,164,255,.15);
+  --ux-accent-ink:#0B0C12;
+  --ux-mint:#7EE8C0;
+  --ux-warn:#FFB26B;
+  --ux-danger:#FF7D8C;
+  --ux-glass:rgba(255,255,255,.07);
+  --ux-glass-line:rgba(255,255,255,.18);
+  --ux-shadow:rgba(0,0,0,.45);
+  --ux-shadow-strong:rgba(0,0,0,.72);
+  --ux-grad:linear-gradient(120deg,#B7A4FF,#7DB4FF 55%,#A5F2D3);
+}
+
+.ux,.ux *,.ux *::before,.ux *::after{box-sizing:border-box}
+.ux{
+  font-family:"Pretendard Variable",Pretendard,-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",Roboto,"Noto Sans KR",sans-serif;
+  color:var(--ux-ink);-webkit-font-smoothing:antialiased;letter-spacing:-.01em;
+  -webkit-tap-highlight-color:transparent;
+  word-break:keep-all;overflow-wrap:break-word;
+}
+
+:where(.ux) :is(button,input,textarea,select){font:inherit;color:inherit}
+:where(.ux) button{cursor:pointer}
+.ux :focus-visible{outline:2px solid var(--ux-accent);outline-offset:3px}
+.ux [hidden]{display:none!important}
+
+@media (prefers-reduced-motion:reduce){
+  .ux,.ux *,.ux *::before,.ux *::after{
+    animation-duration:.001ms!important;animation-iteration-count:1!important;
+    transition-duration:.001ms!important;scroll-behavior:auto!important;
+  }
+}
+
+
+.u479{position:relative;width:340px;height:300px;display:grid;place-items:center}
+.u479-c{position:relative;width:284px;padding:14px;border-radius:20px;background:var(--ux-surface);background:light-dark(var(--ux-surface),var(--ux-surface-2));box-shadow:0 0 0 1px var(--ux-line),0 1px 2px var(--ux-shadow),0 22px 44px -26px var(--ux-shadow-strong)}
+.u479-sv{position:relative;height:140px;border-radius:12px;background:linear-gradient(0deg,#000000,rgba(0,0,0,0)),linear-gradient(90deg,#FFFFFF,var(--u479-hc,#4D2EFF));box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);cursor:crosshair;touch-action:none}
+.u479-hue{position:relative;height:14px;margin-top:14px;border-radius:7px;background:linear-gradient(90deg,#FF0000,#FFFF00 16.67%,#00FF00 33.33%,#00FFFF 50%,#0000FF 66.67%,#FF00FF 83.33%,#FF0000);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);cursor:pointer;touch-action:none}
+/* 손잡이: 평소엔 출렁이며 새 자리로 미끄러지고, 끄는 동안은 손가락을 바로 따라옵니다 */
+.u479-h{position:absolute;left:calc(var(--u479-x) * 100%);top:calc(var(--u479-y) * 100%);width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:var(--u479-c);box-shadow:0 0 0 3px #FFFFFF,0 0 0 4px rgba(0,0,0,.18),0 4px 10px rgba(0,0,0,.35);outline:none;transform:scale(var(--u479-k,1));transition:left .55s cubic-bezier(.34,1.45,.5,1),top .55s cubic-bezier(.34,1.45,.5,1),transform .45s cubic-bezier(.34,1.9,.5,1);cursor:grab}
+.u479-hue .u479-h{top:50%}
+.u479-h.is-press{--u479-k:1.28}
+.u479-h.is-drag{transition:transform .45s cubic-bezier(.34,1.9,.5,1);cursor:grabbing}
+.u479-h:focus-visible{box-shadow:0 0 0 3px #FFFFFF,0 0 0 5px var(--ux-accent),0 4px 10px rgba(0,0,0,.35)}
+.u479-row{display:flex;align-items:center;gap:8px;margin-top:14px;padding-right:2px}
+.u479-pv{flex:none;display:grid;place-items:center;width:44px;height:32px;border-radius:10px;background:var(--u479-c);color:var(--u479-fg,#FFFFFF);font-size:14px;font-weight:800;letter-spacing:-.02em;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);transition:color .25s}
+.u479-hx{position:relative;flex:1;min-width:0}
+.u479-hx span{position:absolute;left:9px;top:50%;margin-top:-8px;font-size:13px;line-height:16px;font-weight:600;color:var(--ux-ink-3);pointer-events:none}
+.u479-hx input{width:100%;height:32px;padding:0 4px 0 21px;border:0;border-radius:10px;background:var(--ux-surface-2);background:light-dark(var(--ux-surface-2),var(--ux-surface));box-shadow:inset 0 0 0 1px var(--ux-line-2);font-size:13px;font-weight:650;letter-spacing:.02em;color:var(--ux-ink);font-variant-numeric:tabular-nums;text-transform:uppercase;outline:none;transition:box-shadow .2s}
+.u479-hx input:focus{box-shadow:inset 0 0 0 1px var(--ux-accent),0 0 0 3px var(--ux-accent-soft)}
+.u479 .u479-hx input:focus-visible{outline:none}
+.u479-hx.is-bad{animation:u479-shake .38s cubic-bezier(.36,.07,.19,.97)}
+.u479-hx.is-bad input{box-shadow:inset 0 0 0 1px var(--ux-danger)}
+@keyframes u479-shake{25%,75%{transform:translateX(-3px)}50%{transform:translateX(3px)}}
+.u479-sws{display:flex;gap:7px;margin:0;padding:0;list-style:none}
+.u479-sw{position:relative;width:21px;height:21px;padding:0;border:0;border-radius:50%;background:var(--u479-s);box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);transition:transform .4s cubic-bezier(.34,1.8,.5,1)}
+.u479-sw:hover{transform:scale(1.15)}
+.u479-sw:active{transform:scale(.9);transition-duration:.1s}
+.u479-sw::after{content:"";position:absolute;inset:-3.5px;border-radius:50%;box-shadow:0 0 0 1.5px var(--u479-s);opacity:0;transform:scale(.7);transition:opacity .2s,transform .4s cubic-bezier(.34,1.8,.5,1)}
+.u479-sw[aria-pressed="true"]::after{opacity:1;transform:none}
+.u479 .u479-sw:focus-visible{outline:2px solid var(--ux-accent);outline-offset:5px}
+
+*{box-sizing:border-box}
+body{--green:#0f1f10;--lime:#c6f19d;background:var(--green);color:#fff;margin:0;font:16px/1.6 'Helvetica Neue',Arial,'Apple SD Gothic Neo',sans-serif;word-break:keep-all}
+a{color:inherit;text-decoration:none;transition:color .2s,transform .2s,background .2s}
+a:hover{color:var(--lime)}
+:focus-visible{outline:3px solid #fa794f;outline-offset:5px}
+.wrap{width:min(89%,1400px);margin:auto}
+header,nav,.brand,.actions,footer,.bar,.row{display:flex;align-items:center;gap:32px}
+header,footer,.bar,.row{justify-content:space-between}
+header{height:84px;border-bottom:1px solid #ffffff30;font-weight:500;font-size:15px}
+.brand{font:bold 30px Arial;letter-spacing:-1.9px;gap:10px}
+.brand svg{width:34px}
+.git{border:1px solid #ffffff70;padding:7px 18px;border-radius:28px}
+.git:hover{background:white;color:var(--green)}
+.hero{display:grid;grid-template-columns:43fr 57fr;align-items:center;gap:3%;min-height:calc(100svh - 84px);padding:64px 0 84px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(43px,5.25vw,85px);line-height:1.12;letter-spacing:-.064em;margin:26px 0}
+h1 em{color:var(--lime);font-style:normal}
+.kicker{font:500 13px monospace;letter-spacing:.075em;color:var(--lime)}
+.lead{font-size:clamp(17px,1.35vw,21px);color:#d0dacd;max-width:24em;letter-spacing:-.025em}
+.actions{margin-top:38px;gap:24px;font-weight:bold}
+.button{background:var(--lime);border-radius:40px;color:var(--green);padding:16px 26px;display:inline-flex;gap:18px}
+.button:hover{transform:translateY(-3px);background:white;color:var(--green)}
+.button:active{transform:scale(.97)}
+small{display:block;color:#adbca9;margin-top:16px}
+.stage{position:relative;isolation:isolate;aspect-ratio:1.05;border-radius:24px;overflow:hidden;background:radial-gradient(ellipse at 70% 40%,#efffc4,#aedb85 60%,#77aa64)}
+.window{position:absolute;inset:7% -8% -6% 11%;background:#222524;border-radius:14px;overflow:hidden;box-shadow:0 24px 50px #14321955}
+.bar{height:9%;padding:0 13% 0 5%;font-size:13px;background:#151716}
+.bar span{font:12px monospace;color:#c6c8c5}
+.canvas{height:91%;display:grid;align-items:start;background:radial-gradient(#ffffff20 1px,transparent 1px) 0 0/16px 16px}
+.art{display:block;width:67%;margin:6% 0 0 18%;box-shadow:0 8px 28px #0004}
+.ux.u479{position:absolute;bottom:6%;left:4%;width:284px;height:auto;transform-origin:bottom left;box-shadow:0 15px 60px #0004;border-radius:20px;--ux-accent:#2666d9}
+.u479-c:before{content:'꽃 색상';display:block;font:600 15px Arial;color:var(--ux-ink);margin-bottom:12px}
+.u479-sv{height:104px}
+.demo{background:#f7f6ed;color:#101e12;padding:9vw 0}
+.row{margin-bottom:50px;align-items:end}
+h2{font-size:clamp(36px,4.8vw,78px);letter-spacing:-.065em;line-height:1.12}
+.row p{max-width:24em;font-size:18px}
+figure{margin:0;position:relative}
+img{display:block;width:100%;height:auto;border-radius:14px}
+figure button{position:absolute;right:14px;bottom:14px;background:var(--lime);color:#101e12;border:0;border-radius:30px;padding:10px 16px;cursor:pointer;font-weight:bold}
+.faq{padding:10vw 0;display:grid;grid-template-columns:1fr 1.3fr;gap:6%}
+details{border-bottom:1px solid #ffffff45}
+summary{display:flex;justify-content:space-between;gap:20px;cursor:pointer;padding:24px 0;list-style:none;font-size:clamp(18px,1.5vw,24px)}
+summary::-webkit-details-marker{display:none}
+summary:after{content:'+';color:var(--lime)}
+details[open] summary:after{content:'−'}
+details p{color:#d0dacd;margin-bottom:24px}
+footer{border-top:1px solid #ffffff50;padding:40px 0}
+footer .brand{margin-right:auto}
+@media(max-width:1150px){.ux.u479{transform:scale(.78)}.actions{gap:16px;font-size:15px}.button{padding:14px 19px}}
+@media(max-width:920px){.hero{grid-template-columns:1fr;gap:42px}.stage{aspect-ratio:1.3}.art{width:55%;margin:4% 0 0 26%}.ux.u479{transform:scale(.9)}.row,.faq{display:block}.row p,.faq details:first-child{margin-top:24px}.lead{max-width:30em}h1{font-size:8vw}}
+@media(max-width:700px){nav{display:none}header{height:68px}.brand{font-size:25px}.hero{padding:46px 0}.stage{aspect-ratio:auto;height:calc(88vw + 183px)}.art{width:76%;margin:4% auto}.window{inset:4% 5% 8%}.bar{height:9%;padding:0 6%;font-size:12px}.ux.u479{bottom:4%;left:50%;transform:translateX(-50%);max-width:96%}.u479-c{width:100%;max-width:100%;padding:10px}.u479-sv{height:58px}.u479-c:before{display:none}.canvas{display:block;padding-top:1px}.actions{font-size:14px}h1{font-size:10.8vw}.lead{font-size:16px}.row{margin-bottom:24px}.row p{font-size:16px}.faq,.demo{padding:70px 0}footer{flex-wrap:wrap;gap:18px;font-size:14px}footer .brand{width:100%}figure button{bottom:4px;right:4px;padding:6px 10px}}
+@media(prefers-reduced-motion:no-preference){
+[data-enter]{animation:rise .65s both cubic-bezier(.2,.75,.3,1)}
+.stage{animation-delay:.13s}
+@keyframes rise{from{opacity:0;transform:translateY(22px)}}
+@supports(animation-timeline:view()){.row span{display:inline-block;animation:assemble linear both;animation-timeline:view();animation-range:entry 0% cover 28%}
+@keyframes assemble{from{opacity:.2;transform:translateY(var(--y)) rotate(var(--r))}}}
+}
+</style>
+</head>
+<body>
+<header class="wrap" id="home">
+<a class="brand" href="#home"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#c6f19d" d="M0 13 36 1 24 35 16 22 30 7 12 19Z"/><path fill="white" d="M12 23v10l6-4Z"/></svg>Inkplane</a>
+<nav><a href="#demo">편집 화면</a><a href="#faq">자주 묻는 질문</a><a href="https://github.com/Rasilica/inkplane/blob/main/README.ko.md">사용 가이드</a></nav>
+<a class="git" href="https://github.com/Rasilica/inkplane">GitHub ↗</a>
+</header>
+<main>
+<section class="hero wrap">
+<div data-enter>
+<div class="kicker">INKPLANE / 0.2.0 BETA 2</div>
+<h1>디자인 도구를<br><em>파일 하나로.</em></h1>
+<p class="lead">포스터부터 앱 화면까지, 브라우저에서 직접 디자인하세요. 가입도 설치도 필요 없고 인터넷이 끊겨도 작업할 수 있어요.</p>
+<div class="actions"><a class="button" href="https://github.com/Rasilica/inkplane/releases/download/v0.2.0-beta.2/Inkplane-0.2.0-beta.2.zip">무료 다운로드 <span>↓</span></a><a href="#demo">편집 화면 보기 ↘</a></div>
+<small>ZIP을 풀고 Inkplane.html을 열면 됩니다.</small>
+</div>
+<div class="stage" data-enter role="group" aria-label="포스터 꽃 색상 바꾸기 체험">
+<div class="window"><div class="bar"><strong>Inkplane</strong> Bloom Poster <span>색상 체험</span></div>
+<div class="canvas">
+<svg class="art" viewBox="0 0 420 540" role="img" aria-label="꽃 색을 바꿀 수 있는 Bloom 포스터">
+<rect width="420" height="540" fill="#fff5db"/>
+<g fill="#182217" font-family="Arial" font-weight="bold">
+<text x="14" y="28" font-size="12">BOTANICAL SERIES</text><text x="403" y="28" font-size="12" text-anchor="end">01 / 03</text>
+<path d="M16 40H404" stroke="#182217"/>
+<text x="7" y="150" font-size="139" letter-spacing="-9">Bloom</text>
+<path d="M234 540Q323 424 292 319Q282 436 201 540M230 540Q39 529 8 373Q205 376 230 540M273 536Q297 414 420 402Q423 491 273 536"/>
+</g>
+<g transform="translate(249 316) rotate(-15)">
+<g id="bloom" fill="#ff6355" stroke="#192213" stroke-width="1.4"><ellipse cy="-85" rx="30" ry="70" transform="rotate(0)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(20)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(40)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(60)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(80)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(100)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(120)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(140)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(160)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(180)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(200)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(220)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(240)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(260)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(280)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(300)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(320)"/><ellipse cy="-85" rx="30" ry="70" transform="rotate(340)"/></g>
+<circle r="56" fill="#172115"/><g fill="#fff4be"><circle cx="0.0" cy="0.0" r="2.5"/><circle cx="-3.7" cy="3.4" r="2.5"/><circle cx="0.6" cy="-7.0" r="2.5"/><circle cx="5.3" cy="6.9" r="2.5"/><circle cx="-9.8" cy="-1.7" r="2.5"/><circle cx="9.4" cy="-6.0" r="2.5"/><circle cx="-3.2" cy="11.8" r="2.5"/><circle cx="-6.1" cy="-11.7" r="2.5"/><circle cx="13.3" cy="4.9" r="2.5"/><circle cx="-13.9" cy="5.7" r="2.5"/><circle cx="6.7" cy="-14.3" r="2.5"/><circle cx="5.0" cy="15.8" r="2.5"/><circle cx="-15.0" cy="-8.7" r="2.5"/><circle cx="17.6" cy="-3.9" r="2.5"/><circle cx="-10.8" cy="15.3" r="2.5"/><circle cx="-2.5" cy="-19.2" r="2.5"/><circle cx="15.3" cy="12.9" r="2.5"/><circle cx="-20.6" cy="0.8" r="2.5"/><circle cx="15.0" cy="-15.0" r="2.5"/><circle cx="-1.0" cy="21.8" r="2.5"/><circle cx="-14.3" cy="-17.2" r="2.5"/><circle cx="22.7" cy="3.1" r="2.5"/><circle cx="-19.3" cy="13.4" r="2.5"/><circle cx="5.3" cy="-23.4" r="2.5"/><circle cx="12.2" cy="21.3" r="2.5"/><circle cx="-23.8" cy="-7.6" r="2.5"/><circle cx="23.2" cy="-10.7" r="2.5"/><circle cx="-10.1" cy="24.0" r="2.5"/><circle cx="-8.9" cy="-24.9" r="2.5"/><circle cx="23.8" cy="12.6" r="2.5"/><circle cx="-26.5" cy="7.0" r="2.5"/><circle cx="15.1" cy="-23.4" r="2.5"/><circle cx="4.8" cy="27.9" r="2.5"/><circle cx="-22.7" cy="-17.6" r="2.5"/><circle cx="29.1" cy="-2.4" r="2.5"/><circle cx="-20.1" cy="21.7" r="2.5"/><circle cx="0.2" cy="-30.0" r="2.5"/><circle cx="20.4" cy="22.6" r="2.5"/><circle cx="-30.7" cy="-2.9" r="2.5"/><circle cx="24.9" cy="-18.8" r="2.5"/><circle cx="-5.7" cy="31.1" r="2.5"/><circle cx="-17.0" cy="-27.1" r="2.5"/><circle cx="31.2" cy="8.6" r="2.5"/><circle cx="-29.2" cy="14.9" r="2.5"/><circle cx="11.6" cy="-31.1" r="2.5"/><circle cx="12.6" cy="31.1" r="2.5"/><circle cx="-30.6" cy="-14.6" r="2.5"/><circle cx="32.8" cy="-10.0" r="2.5"/><circle cx="-17.6" cy="29.9" r="2.5"/><circle cx="-7.3" cy="-34.2" r="2.5"/><circle cx="28.8" cy="20.5" r="2.5"/><circle cx="-35.4" cy="4.3" r="2.5"/><circle cx="23.4" cy="-27.4" r="2.5"/><circle cx="1.3" cy="36.4" r="2.5"/><circle cx="-25.7" cy="-26.2" r="2.5"/><circle cx="37.0" cy="2.0" r="2.5"/><circle cx="-28.9" cy="23.8" r="2.5"/><circle cx="5.3" cy="-37.4" r="2.5"/><circle cx="21.5" cy="31.4" r="2.5"/><circle cx="-37.4" cy="-8.7" r="2.5"/><circle cx="33.7" cy="-19.0" r="2.5"/><circle cx="-12.1" cy="37.1" r="2.5"/><circle cx="-16.3" cy="-35.9" r="2.5"/><circle cx="36.5" cy="15.6" r="2.5"/><circle cx="-37.7" cy="13.3" r="2.5"/><circle cx="19.0" cy="-35.5" r="2.5"/><circle cx="10.1" cy="39.4" r="2.5"/><circle cx="-34.3" cy="-22.4" r="2.5"/><circle cx="40.7" cy="-6.7" r="2.5"/><circle cx="-25.7" cy="32.6" r="2.5"/><circle cx="-3.1" cy="-41.7" r="2.5"/><circle cx="30.7" cy="28.8" r="2.5"/><circle cx="-42.4" cy="-0.5" r="2.5"/><circle cx="31.9" cy="-28.5" r="2.5"/><circle cx="-4.3" cy="42.8" r="2.5"/><circle cx="-25.9" cy="-34.7" r="2.5"/><circle cx="42.8" cy="8.1" r="2.5"/><circle cx="-37.3" cy="23.1" r="2.5"/><circle cx="12.0" cy="-42.5" r="2.5"/><circle cx="20.0" cy="39.7" r="2.5"/><circle cx="-41.8" cy="-15.9" r="2.5"/><circle cx="41.8" cy="-16.6" r="2.5"/><circle cx="-19.7" cy="40.8" r="2.5"/><circle cx="-13.1" cy="-43.6" r="2.5"/><circle cx="39.4" cy="23.5" r="2.5"/><circle cx="-45.1" cy="9.3" r="2.5"/><circle cx="27.2" cy="-37.6" r="2.5"/><circle cx="5.4" cy="46.3" r="2.5"/><circle cx="-35.5" cy="-30.7" r="2.5"/><circle cx="47.2" cy="-1.3" r="2.5"/><circle cx="-34.1" cy="33.0" r="2.5"/><circle cx="2.8" cy="-47.6" r="2.5"/><circle cx="30.2" cy="37.2" r="2.5"/><circle cx="-47.7" cy="-7.1" r="2.5"/><circle cx="40.2" cy="-27.2" r="2.5"/><circle cx="-11.3" cy="47.4" r="2.5"/><circle cx="-23.8" cy="-42.8" r="2.5"/><circle cx="46.7" cy="15.6" r="2.5"/><circle cx="-45.2" cy="20.2" r="2.5"/><circle cx="19.8" cy="-45.6" r="2.5"/></g></g>
+<g fill="none" stroke="#267aff" stroke-width="1.8"><rect x="94" y="161" width="310" height="310"/><path fill="white" d="M89 156h10v10H89zM399 156h10v10h-10zM89 466h10v10H89zM399 466h10v10h-10z"/></g>
+</svg>
+</div></div>
+
+<div class="ux u479">
+  <section class="u479-c">
+    <div class="u479-sv"><span class="u479-h" role="slider" tabindex="0" aria-label="채도와 명도"></span></div>
+    <div class="u479-hue"><span class="u479-h" role="slider" tabindex="0" aria-label="색상" aria-valuemin="0" aria-valuemax="360"></span></div>
+    <div class="u479-row">
+      <span class="u479-pv" role="img" aria-label="미리보기">Aa</span>
+      <label class="u479-hx"><span aria-hidden="true">#</span><input type="text" maxlength="7" spellcheck="false" autocomplete="off" aria-label="HEX 색상 코드"></label>
+      <ul class="u479-sws" aria-label="견본">
+        <li><button type="button" class="u479-sw" style="--u479-s:#FF6355" data-hex="FF6355" aria-label="#FF6355"></button></li>
+        <li><button type="button" class="u479-sw" style="--u479-s:#FFB020" data-hex="FFB020" aria-label="#FFB020"></button></li>
+        <li><button type="button" class="u479-sw" style="--u479-s:#16C784" data-hex="16C784" aria-label="#16C784"></button></li>
+        <li><button type="button" class="u479-sw" style="--u479-s:#2F80ED" data-hex="2F80ED" aria-label="#2F80ED"></button></li>
+      </ul>
+    </div>
+  </section>
+</div>
+<script>
+(function () {
+  var root = document.currentScript.previousElementSibling;
+  var sv = root.querySelector('.u479-sv'), hue = root.querySelector('.u479-hue');
+  var hs = sv.querySelector('.u479-h'), hh = hue.querySelector('.u479-h'), pv = root.querySelector('.u479-pv');
+  var hxw = root.querySelector('.u479-hx'), hx = hxw.querySelector('input'), sws = [].slice.call(root.querySelectorAll('.u479-sw'));
+  var T = { s: '채도 ', v: ', 명도 ' };
+  var H = 0, S = 0, V = 0;
+  function hsv2rgb(h, s, v) {
+    var f = function (n) { var k = (n + h / 60) % 6; return v - v * s * Math.max(0, Math.min(k, 4 - k, 1)); };
+    return [f(5), f(3), f(1)].map(function (x) { return Math.round(x * 255); });
+  }
+  function rgb2hsv(r, g, b) {
+    r /= 255; g /= 255; b /= 255;
+    var mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, h = 0;
+    if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [(h * 60 + 360) % 360, mx ? d / mx : 0, mx];
+  }
+  function hex(rgb) { return rgb.map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('').toUpperCase(); }
+  function lum(rgb) { var c = rgb.map(function (x) { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; }
+  // 화면에 반영: 손잡이 자리, 사각형의 순수 색상, 미리보기 칩의 글자색(대비가 큰 쪽), HEX 칸, 견본 표시
+  function draw(fromInput) {
+    var rgb = hsv2rgb(H, S, V), h6 = hex(rgb), c = '#' + h6;
+    root.style.setProperty('--u479-c', c);
+    document.getElementById('bloom').style.fill=c;
+    sv.style.setProperty('--u479-hc', '#' + hex(hsv2rgb(H, 1, 1)));
+    hs.style.setProperty('--u479-x', S.toFixed(4)); hs.style.setProperty('--u479-y', (1 - V).toFixed(4));
+    hh.style.setProperty('--u479-x', (H / 360).toFixed(4));
+    hh.style.setProperty('--u479-c', '#' + hex(hsv2rgb(H, 1, 1)));
+    var L = lum(rgb);
+    pv.style.setProperty('--u479-fg', (L + 0.05) / 0.05 > 1.05 / (L + 0.05) ? '#16151B' : '#FFFFFF');
+    if (!fromInput) hx.value = h6;
+    hs.setAttribute('aria-valuetext', T.s + Math.round(S * 100) + '%' + T.v + Math.round(V * 100) + '%');
+    hh.setAttribute('aria-valuenow', String(Math.round(H)));
+    sws.forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.hex === h6)); });
+  }
+  function setHex(h6, fromInput) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(h6);
+    if (!m) return false;
+    var s = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+    var hsv = rgb2hsv(parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16));
+    // 회색처럼 색상이 정해지지 않는 색은 색상 손잡이를 그 자리에 둡니다
+    if (hsv[1] > 0 && hsv[2] > 0) H = hsv[0];
+    S = hsv[1]; V = hsv[2];
+    draw(fromInput);
+    return true;
+  }
+  // 끌기: 누른 순간에는 손잡이가 그 자리로 출렁이며 가고, 움직이기 시작하면 바로 따라옵니다
+  function dragger(area, handle, apply) {
+    var on = false, x0 = 0, y0 = 0;
+    function at(e) { var r = area.getBoundingClientRect(); apply(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)), Math.max(0, Math.min(1, (e.clientY - r.top) / r.height))); draw(); }
+    area.addEventListener('pointerdown', function (e) {
+      if (e.button !== 0) return;
+      on = true; x0 = e.clientX; y0 = e.clientY;
+      handle.classList.add('is-press');
+      try { area.setPointerCapture(e.pointerId); } catch (er) { /* 시연 포인터 */ }
+      at(e);
+      handle.focus({ preventScroll: true });
+      e.preventDefault();
+    });
+    area.addEventListener('pointermove', function (e) {
+      if (!on) return;
+      if (Math.abs(e.clientX - x0) + Math.abs(e.clientY - y0) > 3) handle.classList.add('is-drag');
+      at(e);
+    });
+    function end() { if (!on) return; on = false; handle.classList.remove('is-press', 'is-drag'); }
+    area.addEventListener('pointerup', end);
+    area.addEventListener('pointercancel', end);
+    area.addEventListener('lostpointercapture', end);
+  }
+  dragger(sv, hs, function (x, y) { S = x; V = 1 - y; });
+  dragger(hue, hh, function (x) { H = Math.min(359.9, x * 360); });
+  function keys(e, step) {
+    var k = e.shiftKey ? 10 : 1, d = { ArrowLeft: [-k, 0], ArrowRight: [k, 0], ArrowUp: [0, k], ArrowDown: [0, -k] }[e.key];
+    if (!d && e.key !== 'Home' && e.key !== 'End') return null;
+    e.preventDefault();
+    return d || (e.key === 'Home' ? [-1000, -1000] : [1000, 1000]);
+  }
+  hs.addEventListener('keydown', function (e) {
+    var d = keys(e); if (!d) return;
+    S = Math.max(0, Math.min(1, S + d[0] / 100)); V = Math.max(0, Math.min(1, V + d[1] / 100)); draw();
+  });
+  hh.addEventListener('keydown', function (e) {
+    var d = keys(e); if (!d) return;
+    H = Math.max(0, Math.min(359, H + d[0] + d[1])); draw();
+  });
+  hx.addEventListener('input', function () { hxw.classList.remove('is-bad'); if (/^#?[0-9a-f]{6}$/i.test(hx.value.trim())) setHex(hx.value.trim(), true); });
+  function commit() {
+    if (!setHex(hx.value.trim(), false)) { hxw.classList.remove('is-bad'); void hxw.offsetWidth; hxw.classList.add('is-bad'); draw(); }
+  }
+  hx.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+  hx.addEventListener('blur', commit);
+  sws.forEach(function (b) { b.addEventListener('click', function () { setHex(b.dataset.hex, false); }); });
+  setHex('FF6355', false);
+})();
+</script>
+
+</div></section>
+<section class="demo" id="demo"><div class="wrap">
+<div class="row"><h2><span style="--y:35px;--r:-12deg">나</span><span style="--y:-22px;--r:-9deg">만</span><span style="--y:54px;--r:-6deg">의</span> <span style="--y:-22px;--r:0deg">포</span><span style="--y:54px;--r:3deg">스</span><span style="--y:35px;--r:6deg">터</span> <span style="--y:54px;--r:12deg">만</span><span style="--y:35px;--r:15deg">들</span><span style="--y:-22px;--r:18deg">기</span></h2><p>템플릿 10개 중 하나를 골라 시작하세요. 실제 편집기에서 재즈 포스터의 제목과 글자색을 바꾸는 모습입니다.</p></div>
+<figure><img src="demo.gif" width="960" height="518" alt="Jazz Sessions 포스터의 제목을 MIDNIGHT로 바꾸는 편집 과정"><button type="button">데모 정지</button></figure>
+</div></section>
+<section class="faq wrap" id="faq" aria-labelledby="questions">
+<h2 id="questions">자주 묻는 질문</h2>
+<div>
+<details><summary>Figma 파일을 열 수 있나요?</summary><p>별도 소스에서 변환기를 빌드하면 일부 .fig 파일을 Inkplane 프로젝트로 변환할 수 있습니다. 편집기에서 직접 열 수는 없으며, 글꼴과 효과가 달라질 수 있습니다.</p></details>
+<details><summary>앱 화면을 연결해서 볼 수 있나요?</summary><p>버튼으로 쓸 레이어를 고르고 프로토타입에서 다음 프레임을 지정하세요. 재생을 누르면 화면 이동을 시험할 수 있습니다.</p></details>
+<details><summary>두 사람이 함께 편집할 수 있나요?</summary><p>같은 네트워크에서 초대 코드를 교환해 한 프레임을 함께 편집할 수 있습니다. 베타 기능이므로 참여 전에 각자 파일을 저장하세요. 사진과 그룹이 있는 프레임은 동시 편집을 지원하지 않습니다.</p></details>
+<details><summary>작업 파일은 어디에 저장되나요?</summary><p>저장을 누르면 편집 가능한 JSON 파일을 내려받습니다. 브라우저에 자동 복구본도 남습니다. 공용 컴퓨터라면 파일을 확인한 뒤 복구 기록을 지워 주세요.</p></details>
+</div>
+</section>
+</main>
+<footer class="wrap"><a href="#home" class="brand">Inkplane ↑</a><a href="https://github.com/Rasilica/inkplane/blob/main/README.ko.md">사용 가이드 ↗</a><a href="https://github.com/Rasilica/inkplane/blob/main/LICENSE">MIT License ↗</a></footer>
+<script>
+const demo=document.querySelector('figure img'),toggle=document.querySelector('figure button')
+const motion=matchMedia('(prefers-reduced-motion: reduce)')
+function pause(stop){
+ if(stop){
+  const still=document.createElement('canvas')
+  still.width=960;still.height=518
+  still.getContext('2d').drawImage(demo,0,0)
+  still.style.cssText='display:block;width:100%;border-radius:14px'
+  still.setAttribute('role','img');still.setAttribute('aria-label',demo.alt)
+  demo.before(still)
+ }else document.querySelector('figure canvas')?.remove()
+ demo.hidden=stop
+ demo.style.display=stop?'none':'block'
+ toggle.textContent=stop?'데모 재생':'데모 정지'
+}
+toggle.onclick=()=>pause(!demo.hidden)
+demo.decode().then(()=>{if(motion.matches&&!demo.hidden)pause(true)})
+motion.onchange=()=>{if(motion.matches&&!demo.hidden)pause(true)}
+</script>
+</body></html>

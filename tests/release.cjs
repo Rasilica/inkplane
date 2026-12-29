@@ -43,6 +43,7 @@ build.sh
 candidate.sh
 docs/benchmark.ko.md
 docs/demo.gif
+docs/index.html
 fig/.gitignore
 fig/Cargo.lock
 fig/Cargo.toml
