@@ -1,0 +1,5 @@
+/SPEC.md
+/target/
+/node_modules/
+.DS_Store
+/docs/qa42.ko.md

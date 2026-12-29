@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko" data-type="software">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="page-type" content="software"><meta name="site-kind" content="software">
+<title>Inkplane</title>
+<style>/*STYLE*/</style>
+<header>
+ <strong><svg viewBox="0 0 32 32" width="28" height="28" fill="#b2a1ff"><path d="M2 8 17 1v10L2 18zm0 13 15-7v10L2 31zm18-10 10-5v17l-10 5z"/></svg>Inkplane</strong>
+ <div class="row history"><button id="undo" title="실행 취소 (⌘Z)" data-icon="undo"></button><button id="redo" title="다시 실행 (⇧⌘Z)" data-icon="redo"></button></div>
+ <div class="title"><input id="title" aria-label="문서 이름" maxlength="60" value="Orbit Studies"><span id="dirty" hidden>•</span></div>
+ <div class="row files"><button id="new" data-icon="plus" title="새 문서"><span>새 문서</span></button><button id="open" data-icon="folder" title="열기"><span>열기</span></button><button id="save" data-icon="save" title="프로젝트 저장 (⌘S)"><span>저장</span></button><button id="export" data-icon="export" title="PNG 내보내기"><span>PNG 내보내기</span></button></div>
+ <input hidden type="file" id="file" accept=".json,.inkplane">
+</header>
+<main>
+ <aside id="left">
+  <div class="row boards">
+   <select id="boards" aria-label="프레임 선택"></select>
+   <button id="addFrame" title="빈 프레임 추가" data-icon="plus"></button>
+   <button id="copyFrame" title="프레임 복제" data-icon="copy"></button>
+   <button id="dropFrame" title="프레임 삭제" data-icon="trash"></button>
+  </div>
+  <div class="heading">레이어 <small id="count"></small><button id="add" data-icon="plus" title="사각형 추가"></button></div>
+  <button id="frame" data-icon="frame">아트보드</button>
+  <div id="layers"></div>
+  <div class="row boards"><button id="versions" data-icon="clock">복구 기록</button><button id="play" data-icon="play"> 재생</button></div>
+  <button id="confirmed" hidden>다운로드 완료 확인</button>
+  <small id="autosave" role="status"></small>
+  <div class="row boards"><button id="svgIn">SVG 열기</button><button id="svgOut">SVG 저장</button></div>
+  <input id="svgFile" type="file" accept=".svg" hidden>
+  <div class="row boards"><button id="templates">템플릿</button><a id="language" href="?lang=en" target="_blank" rel="noopener">English ↗</a></div>
+  <div class="row boards"><button id="collab" data-icon="people">협업</button><button id="plugins" data-icon="plugin">플러그인</button></div>
+  <footer><button id="example" data-icon="sample">예제 열기</button><button id="help" title="단축키 (?)" data-icon="help"></button></footer>
+ </aside>
+ <section id="stage" aria-label="작업 영역">
+  <canvas id="canvas" tabindex="0" aria-label="편집 캔버스"></canvas>
+  <div class="row zoom"><button id="minus" data-icon="minus" title="축소"></button><button id="fit" title="화면에 맞추기 (0)">100%</button><button id="plus" data-icon="plus" title="확대"></button></div>
+  <button id="showLayers" class="mobile" data-icon="layers" title="레이어"></button>
+  <button id="showProps" class="mobile" data-icon="props" title="속성"></button>
+  <div class="row tools" role="toolbar" aria-label="그리기 도구">
+   <button data-tool="select" title="선택 (V)" data-icon="select"></button>
+   <button data-tool="hand" title="이동 (H)" data-icon="hand"></button><i></i>
+   <button data-tool="path" title="펜 (P)" data-icon="path"></button>
+   <button data-tool="rect" title="사각형 (R)" data-icon="rect"></button>
+   <button data-tool="ellipse" title="타원 (O)" data-icon="ellipse"></button>
+   <button data-tool="text" title="텍스트 (T)" data-icon="text"></button><i></i>
+   <button id="addPhoto" data-icon="sample" title="이미지 삽입"></button>
+   <input hidden type="file" id="photo" accept="image/png,image/jpeg">
+  </div>
+  <output id="notice" hidden></output>
+ </section>
+ <aside id="right">
+  <div class="heading">디자인 <small id="kind" aria-live="polite"></small></div>
+  <section hidden id="combine"><h2>도형 연산</h2><div class="row"><button id="union">합치기</button><button id="subtract">빼기</button><button id="intersect">교차</button></div></section>
+  <section hidden id="vector"><button id="nodes" aria-pressed="false">점과 핸들 편집</button></section>
+  <section hidden id="crop">
+   <h2>이미지 크롭</h2>
+   <label>확대율 (%)<input id="cropZoom" type="number" min="100" max="500"></label>
+   <div class="grid" style="margin:8px 0">
+    <label>가로 %<input id="focusX" type="number" min="0" max="100"></label>
+    <label>세로 %<input id="focusY" type="number" min="0" max="100"></label>
+   </div>
+   <button id="resetCrop">크롭 초기화</button>
+  </section>
+  <section id="type">
+   <textarea id="text" aria-label="텍스트" rows="3" maxlength="250"></textarea>
+   <div class="grid">
+   <select id="font" aria-label="글꼴"><option value="">Arial</option><option value="system-ui">시스템</option><option value="serif">명조</option><option value="sans-serif">고딕</option><option value="monospace">고정폭</option></select>
+   <select id="alignText" aria-label="글자 정렬"><option value="">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option></select>
+   <label>크기<input type="number" id="fontSize"></label><label>자간<input type="number" id="tracking"></label>
+   <label>행간 %<input type="number" id="leading"></label></div>
+   <button id="bold">굵게</button>
+  </section>
+  <section>
+   <h2 id="geo">크기</h2>
+   <div class="grid">
+    <label>X<input id="x" type="number" aria-label="X"></label>
+    <label>Y<input id="y" type="number" aria-label="Y"></label>
+    <label>W<input id="w" min="1" type="number" aria-label="너비"></label>
+    <label>H<input id="h" min="1" type="number" aria-label="높이"></label>
+   </div>
+   <div id="align" class="row"><button data-align="left" data-icon="left" title="왼쪽 정렬"></button><button data-align="center" data-icon="center" title="가로 가운데"></button><button data-align="right" data-icon="right" title="오른쪽 정렬"></button><button data-align="middle" data-icon="middle" title="세로 가운데"></button></div>
+  </section>
+  <section>
+   <h2 id="fill">배경색</h2>
+   <label class="color"><input id="color" type="color" aria-label="색상"><input id="hex" maxlength="7" aria-label="색상 코드" spellcheck="false"></label>
+   <div id="palette"></div>
+   <label id="line">선 두께<input id="stroke" type="number" min="0" max="128" title="0으로 설정하면 도형을 채웁니다"></label>
+  </section>
+  <section hidden id="effects"><h2>변형과 효과</h2>
+   <div class="grid">
+    <label>각도<input type="number" id="rotation"></label><label>불투명 %<input type="number" id="opacity"></label>
+    <button id="flipX">좌우 반전</button><button id="flipY">상하 반전</button>
+    <label>그림자<input type="number" id="shadow"></label><label>블러<input type="number" id="blur"></label>
+    <select id="mask" aria-label="마스크"><option value="">마스크 없음</option><option value="ellipse">타원</option><option value="diamond">마름모</option></select>
+   </div>
+   <div id="gradientRow" class="row"><button id="gradientOn">그라디언트</button><input id="gradient" type="color" aria-label="끝 색상"></div>
+  </section>
+  <section id="order"><h2>레이어 순서</h2>
+   <div class="row"><button id="down" data-icon="down">뒤로</button><button id="up" data-icon="up">앞으로</button></div>
+   <div class="row"><button id="duplicate" data-icon="copy">복제</button><button id="delete" data-icon="trash">삭제</button></div>
+   <div class="row"><button hidden id="group" data-icon="layers" title="그룹화 (⌘G)">그룹화</button><button hidden id="ungroup" data-icon="layers" title="그룹 해제 (⇧⌘G)">그룹 해제</button></div>
+  </section>
+  <section id="flow">
+   <h2>자동 배치</h2>
+   <select aria-label="배치 방향" id="axis"><option value="">자유 배치</option><option value="row">가로 →</option><option value="column">세로 ↓</option></select>
+   <div id="nested"><label>그룹 안쪽<select id="inner"><option value="row">가로 →</option><option value="column">세로 ↓</option></select></label>
+   <label>교차 정렬<select id="cross"><option value="start">시작</option><option value="center">가운데</option><option value="end">끝</option></select></label>
+   <label><input id="spread" type="checkbox" style="width:auto">남는 공간 균등 분배</label></div>
+   <label id="fitSize"><input type="checkbox" id="hug" style="width:auto">내용에 맞춰 크기 조절</label>
+   <div class="grid" id="spacing"><label>간격<input id="gap" type="number" min="0" max="4096"></label><label>여백<input id="padding" type="number" min="0" max="4096"></label></div>
+  </section>
+  <section id="prototype"><h2>프로토타입 · 클릭 동작</h2>
+   <select id="jump" aria-label="클릭하면 이동"><option value="">이동 안 함</option><option value="next">다음 프레임</option><option value="previous">이전 프레임</option><option value="first">첫 프레임</option><option value="last">마지막 프레임</option></select>
+  </section>
+  <section id="links">
+   <h2>재사용</h2>
+   <select aria-label="연결 종류" id="linkMode"><option value="component">컴포넌트</option><option value="color">색상 토큰</option><option value="style">공유 스타일</option></select>
+   <label>이름<input id="linkName" maxlength="40" list="existing" placeholder="예: 강조"></label><datalist id="existing"></datalist>
+   <div class="row"><button id="connect">연결</button><button id="detach">분리</button></div>
+   <details><summary>공유 라이브러리</summary>
+    <label>변형<input id="variant" maxlength="32" placeholder="예: Hover"></label>
+    <button id="capture">이름으로 등록·갱신</button>
+    <select id="assetList" aria-label="라이브러리 항목"></select>
+    <div class="row"><button id="useEntry" disabled>적용</button><button id="saveLibrary" disabled>목록 저장</button></div>
+    <label>목록 열기<input id="readLibrary" type="file" accept=".json"></label>
+   </details>
+  </section>
+  <footer id="hint"></footer>
+ </aside>
+</main>
+<dialog id="versionsDialog" aria-label="복구 기록"><form method="dialog"><button>닫기</button></form>
+ <h2>자동 저장 기록</h2><p>이 브라우저에서 최근 편집한 버전 5개입니다. 사진 원본도 포함합니다.</p>
+ <div id="historyList"></div><button id="erase">기록 모두 지우기</button>
+</dialog>
+<dialog id="player" aria-label="프로토타입">
+ <div id="screen"></div>
+ <div class="row"><button id="prev">← 이전</button><span id="pageNo"></span><button id="next">다음 →</button>
+ <select id="transition" aria-label="전환 효과"><option value="fade">페이드</option><option value="slide">슬라이드</option><option value="none">즉시</option></select>
+ <button id="stop">닫기</button></div>
+</dialog>
+<dialog id="library" aria-labelledby="libraryTitle"><form method="dialog"><button>닫기</button></form>
+<h2 id="libraryTitle">템플릿</h2><div id="gallery"></div></dialog>
+<button id="watch" hidden>보기 전용 · 협업 설정</button>
+<dialog id="room" aria-labelledby="roomTitle"><form method="dialog"><button>닫기</button></form>
+<h2 id="roomTitle">실시간 협업</h2>
+<div id="connectForm">
+<p>신뢰하는 두 사람만 같은 네트워크에서 사용하세요. 코드에 네트워크 정보가 포함됩니다. 사진 없는 단일 프레임만 지원합니다.</p>
+<p>한 명이 초대 코드를 만들고 상대에게 전달하세요. 상대가 코드를 적용한 뒤 돌려준 응답 코드를 여기에 적용하세요.</p>
+<label><input id="parallel" type="checkbox">두 사람 동시 편집 · 커서 공유</label><p>≤ 1,000,000 bytes · WebRTC</p><button id="invite">초대 코드 만들기</button>
+<label>보낼 코드<textarea id="signalOut" readonly onclick="this.select()"></textarea></label>
+<label>받은 코드<textarea id="signalIn" maxlength="32000"></textarea></label>
+<button id="acceptSignal">코드 적용</button></div>
+<div class="row"><button id="handoff" disabled>편집권 넘기기</button><button id="leave">연결 종료</button></div></dialog>
+<dialog id="pluginBox" aria-labelledby="pluginTitle"><form method="dialog"><button>닫기</button></form>
+<h2 id="pluginTitle">로컬 플러그인 마켓</h2><p>사진이 아닌 레이어 하나를 선택해 효과를 적용하세요.</p>
+<input id="searchPlugins" type="search" aria-label="효과 검색" placeholder="효과 검색">
+<div class="row"><select id="catalog" aria-label="플러그인 목록"></select><button id="installPreset">추가</button></div>
+<div id="presetPreview"><span></span><output id="presetInfo"></output></div>
+<label>JSON · WASM 가져오기<input type="file" id="extension" accept=".json,.wasm"></label><p role="alert" id="pluginError"></p>
+<h3>설치한 플러그인</h3><select id="installed" aria-label="플러그인"></select>
+<div class="row"><button id="runPlugin">적용</button><button id="sharePlugin">JSON 저장</button><button id="removePlugin">제거</button></div></dialog>
+<dialog id="keys"><form method="dialog"><button title="닫기" data-icon="close"></button></form>
+<h2>단축키</h2><kbd>? · V H P R O T</kbd><pre>V          선택
+Shift+클릭 선택 추가 / 해제
+빈 곳 끌기 영역 안의 레이어 선택
+⌘ A        보이는 레이어 전체 선택
+Esc        선택 해제
+H / Space  화면 이동
+P          펜 · 끌어서 곡선 만들기
+Enter      열린 경로 완성
+Shift+Enter 텍스트 줄바꿈
+R / O / T  사각형 / 타원 / 텍스트
+Alt + 끌기 자동 정렬 끄기
+방향키     1px 이동 (Shift 10px)
+Delete     레이어 삭제
+⌘ G        그룹화
+⌘ ⇧ G      그룹 해제
+⌘ D        복제
+⌘ Z        실행 취소
+⌘ ⇧ Z      다시 실행
+⌘ S        프로젝트 저장
+0          화면에 맞추기</pre>Windows에서는 ⌘ 대신 Ctrl을 누르세요.</dialog>
+<script>/*APP*/</script>
+</html>

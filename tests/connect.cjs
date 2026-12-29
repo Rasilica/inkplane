@@ -1,0 +1,96 @@
+const {chromium,firefox,webkit}=require('playwright')
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const {createPlugin}=require('../web/plugin-sdk.js')
+test('plugin authoring',()=>{
+ assert.deepEqual(createPlugin('Glow',{shadow:20}),{version:1,name:'Glow',set:{shadow:20}})
+ for(const set of [{blur:65},{opacity:-1},{stroke:129},{script:'x'},{}])assert.throws(()=>createPlugin('Bad',set))
+})
+const url=require('node:url').pathToFileURL(process.env.INKPLANE_HTML||'target/Inkplane.html').href
+for(const engine of [chromium,firefox,webkit])test(engine.name()+' plugin',async()=>{
+ const browser=await engine.launch()
+ try{
+ const p=await browser.newPage()
+ await p.goto(url+'?lang=en')
+ await p.evaluate(()=>choose(0))
+ const before=await p.evaluate(()=>pick().color)
+ await p.click('#plugins',{timeout:2000})
+ const load=data=>p.setInputFiles('#extension',{name:'theme.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))})
+ const plugin={version:1,name:'Teal',set:{color:'#008877'}}
+ await load({...plugin,script:'alert(1)'})
+ await p.waitForSelector('#pluginError:not(:empty)')
+ assert.equal(await p.locator('#installed option').count(),1)
+ await load(plugin)
+ await p.waitForFunction(()=>document.querySelector('#installed').length===2)
+ await p.click('#runPlugin')
+ assert.equal(await p.evaluate(()=>pick().color),'#008877')
+ await p.click('#undo')
+ assert.equal(await p.evaluate(()=>doc.layers[0].color),before)
+ await p.click('#plugins')
+ await p.click('#removePlugin')
+ assert.equal(await p.locator('#installed option').count(),1)
+ await p.evaluate(()=>choose(0))
+ await p.selectOption('#catalog','1')
+ await p.click('#installPreset')
+ await p.click('#runPlugin')
+ assert.equal(await p.evaluate(()=>pick().style.opacity),50)
+ await p.click('#undo')
+ assert.equal(await p.evaluate(()=>doc.layers[0].style?.opacity??100),100)
+ }finally{await browser.close()}
+})
+for(const simultaneous of [false,true])test(simultaneous?'parallel edits':'peer handoff',async()=>{
+ const browser=await chromium.launch()
+ try{
+ const [a,b]=await Promise.all([browser.newPage(),browser.newPage()])
+ for(const p of [a,b]){
+ p.setDefaultTimeout(8000)
+ p.on('dialog',d=>d.accept())
+ p.on('pageerror',console.error)
+ await p.goto(url)
+ await p.click('#collab')
+ }
+ async function exchange(from,to){
+ await from.waitForFunction(()=>document.querySelector('#signalOut').value.length>10)
+ await to.fill('#signalIn',await from.inputValue('#signalOut'))
+ await to.click('#acceptSignal')
+ }
+ if(simultaneous)await a.check('#parallel')
+ await a.click('#invite')
+ await exchange(a,b)
+ await exchange(b,a)
+ if(simultaneous){
+  await b.waitForFunction(()=>document.querySelector('#title').value==='Inkplane — Shared')
+  for(const p of [a,b])await p.evaluate(()=>{
+   window.queue=[]
+   const send=wire.send.bind(wire)
+   wire.send=data=>queue.push(()=>send(data))
+   window.release=()=>queue.splice(0).forEach(f=>f())
+  })
+  await a.evaluate(()=>{choose(1);patch({color:'#112233'})})
+  await b.evaluate(()=>{choose(2);patch({color:'#445566'})})
+  for(const p of [a,b])await p.evaluate(()=>release())
+  for(const p of [a,b])await p.waitForFunction(()=>doc.layers[1].color==='#112233'&&doc.layers[2].color==='#445566')
+  await a.evaluate(()=>{choose(0);patch({color:'#abcdef'})})
+  await b.evaluate(()=>{choose(0);patch({color:'#ffeecc'})})
+  for(const p of [a,b])await p.evaluate(()=>release())
+  await b.waitForFunction(()=>doc.layers[0].color==='#abcdef')
+  assert.equal(await a.evaluate(()=>apply({delete:[1]},-1)),false)
+  assert.deepEqual(await a.evaluate(()=>doc),await b.evaluate(()=>doc))
+  await a.evaluate(()=>leaveRoom())
+  return
+ }
+ await b.waitForFunction(()=>document.querySelector('main').inert)
+ assert.equal(await b.evaluate(()=>apply({open:blank()})),false)
+ await a.click('#add')
+ await b.waitForFunction(()=>doc.layers.length===25)
+ await a.click('#collab')
+ await a.click('#handoff')
+ await b.waitForFunction(()=>!document.querySelector('main').inert)
+ await b.click('#add')
+ await a.waitForFunction(()=>doc.layers.length===26)
+ assert.deepEqual(await a.evaluate(()=>doc),await b.evaluate(()=>doc))
+ await b.click('#collab')
+ await b.click('#leave')
+ await a.waitForFunction(()=>!document.querySelector('main').inert)
+ }finally{await browser.close()}
+})
