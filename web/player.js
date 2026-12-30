@@ -3,15 +3,7 @@ function createGPU(){
  const surface=document.createElement('canvas')
  const gl=surface.getContext('webgl2',{alpha:false,antialias:false,preserveDrawingBuffer:true})
  if(!gl)return null
- const program=gl.createProgram()
- function shader(type,source){
-  const s=gl.createShader(type)
-  gl.shaderSource(s,'#version 300 es\n'+source)
-  gl.compileShader(s)
-  gl.attachShader(program,s)
-  gl.deleteShader(s)
- }
- shader(gl.VERTEX_SHADER,`
+ const program=linkProgram(gl,`
  layout(location=0) in vec4 box;
  layout(location=1) in vec4 paint;
  uniform vec2 size;
@@ -22,8 +14,7 @@ function createGPU(){
   uv=corner*2.-1.;
   ink=paint;
   gl_Position=vec4((box.xy+corner*box.zw)/size*vec2(2.,-2.)+vec2(-1.,1.),0.,1.);
- }`)
- shader(gl.FRAGMENT_SHADER,`
+ }`,`
  precision highp float;
  in vec2 uv;
  in vec4 ink;
@@ -32,11 +23,10 @@ function createGPU(){
   float r=length(uv);
   float edge=max(fwidth(r),0.00001);
   float alpha=ink.a>0.5?1.-smoothstep(1.-edge*.5,1.+edge*.5,r):1.;
-  pixel=vec4(ink.rgb,alpha);
+  float opacity=1.-round(min(ink.a,1.-ink.a)*255.)*.01;
+  pixel=vec4(ink.rgb,alpha*opacity);
  }`)
- gl.linkProgram(program)
- if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);return null}
- gl.useProgram(program)
+ if(!program)return null
  const buffer=gl.createBuffer()
  gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
  gl.vertexAttribPointer(0,4,gl.FLOAT,false,20,0)
@@ -121,53 +111,118 @@ $('screen').onclick=e=>{
  if(e.target.tagName!=='CANVAS')return
  const r=e.target.getBoundingClientRect()
  const dest=wasm.destination(slide,(e.clientX-r.left)*stageSize[0]/r.width,(e.clientY-r.top)*stageSize[1]/r.height)
- if(dest>=0)showSlide(dest)
+ if(dest>=0)go(dest)
+}
+let trail=[],autoTimer
+// Runs after every navigation: restarts the auto-next delay and stops it on the last frame.
+function arm(){
+ clearTimeout(autoTimer)
+ $('back').disabled=!trail.length
+ // A disabled button drops focus out of the dialog, which would silence the keys.
+ if(document.activeElement?.disabled)$('screen').focus()
+ if(slide+1>=$('boards').length)$('autoplay').value='0'
+ const seconds=Number($('autoplay').value)
+ if(seconds)autoTimer=setTimeout(()=>{if($('player').open)go(slide+1)},seconds*1000)
+}
+function go(index){
+ const from=slide
+ showSlide(index)
+ if(slide!==from){
+  if(trail.length===100)trail.shift()
+  trail.push(from)
+ }
+ arm()
+}
+function back(){
+ if(!trail.length)return
+ showSlide(trail.pop())
+ arm()
+}
+function resetPlayback(){
+ clearTimeout(autoTimer)
+ trail=[]
+ $('autoplay').value='0'
 }
 $('play').onclick=()=>{
  if(draft.length||drag)return notice('진행 중인 편집을 먼저 마치세요.')
  pending++
  $('player').showModal()
+ resetPlayback()
  showSlide(activeFrame)
+ arm()
 }
 $('stop').onclick=()=>$('player').close()
 $('player').onclose=()=>{
  if($('player').open)return
+ resetPlayback()
  $('screen').replaceChildren()
  gpu?.release()
  gpu=null
 }
-$('prev').onclick=()=>showSlide(slide-1)
-$('next').onclick=()=>showSlide(slide+1)
+$('prev').onclick=()=>go(slide-1)
+$('next').onclick=()=>go(slide+1)
+$('back').onclick=back
+$('autoplay').onchange=arm
 $('player').onkeydown=e=>{
- if(e.target.tagName==='SELECT')return
- if(e.key==='ArrowRight')showSlide(slide+1)
- if(e.key==='ArrowLeft')showSlide(slide-1)
+ if(e.target.tagName==='SELECT'||e.altKey||e.ctrlKey||e.metaKey)return
+ const target={ArrowRight:slide+1,ArrowLeft:slide-1,Home:0,End:$('boards').length-1}[e.key]
+ if(target===undefined&&e.key!=='Backspace')return
+ e.preventDefault()
+ if(target===undefined)back()
+ else go(target)
 }
 
 // Cache the raster between selections and pans. Exports always use render().
 let editGPU,painted
-function paintBatch(){
- if(doc.layers.length<2000){
-  editGPU?.release()
-  editGPU=painted=undefined
-  return false
- }
- if(drag)return false
+// An unsupported frame skips GPU work. A failed context gets one more try per document.
+const batchFailures=new WeakMap()
+function releaseBatch(){
+ const old=editGPU
+ editGPU=painted=undefined
+ old?.release()
+ return false
+}
+function failBatch(attempts=(batchFailures.get(doc)??0)+1){
+ batchFailures.set(doc,attempts)
+ return releaseBatch()
+}
+function drawBatch(){ctx.drawImage(editGPU.surface,0,0,doc.width,doc.height)}
+function paintBatch(present=true){
+ if(doc.layers.length<2000)return releaseBatch()
+ if(drag||batchFailures.get(doc)===2)return false
  const scale=zoom*(devicePixelRatio||1)
  const w=Math.ceil(doc.width*scale),h=Math.ceil(doc.height*scale)
  if(w>4096||h>4096||w*h>4194304)return false
  if(painted!==doc||editGPU.surface.width!==w||editGPU.surface.height!==h){
   painted=undefined
   const length=wasm.batch(activeFrame)
-  if(length<0)return false
-  if(editGPU===undefined)editGPU=createGPU()
-  if(!editGPU)return false
+  if(length<0)return failBatch(2)
+  editGPU??=createGPU()
+  if(!editGPU)return failBatch()
   const {surface}=editGPU
   if(surface.width!==w)surface.width=w
   if(surface.height!==h)surface.height=h
-  if(!editGPU.draw(doc,new Uint8Array(wasm.memory.buffer,wasm.buffer(0),length)))return false
+  if(!editGPU.draw(doc,new Uint8Array(wasm.memory.buffer,wasm.buffer(0),length)))return failBatch()
+  batchFailures.delete(doc)
   painted=doc
  }
- ctx.drawImage(editGPU.surface,0,0,doc.width,doc.height)
+ if(present)drawBatch()
  return true
+}
+
+function linkProgram(gl,vertex,fragment){
+ const program=gl.createProgram()
+ function shader(type,source){
+  const s=gl.createShader(type)
+  gl.shaderSource(s,'#version 300 es\n'+source)
+  gl.compileShader(s)
+  gl.attachShader(program,s)
+  gl.deleteShader(s)
+ }
+ shader(gl.VERTEX_SHADER,vertex)
+ shader(gl.FRAGMENT_SHADER,fragment)
+ gl.linkProgram(program)
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS)){gl.deleteProgram(program);return null}
+ gl.useProgram(program)
+ return program
 }

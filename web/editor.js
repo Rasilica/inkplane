@@ -1,10 +1,12 @@
 'use strict'
 const $ = id => document.getElementById(id)
 const iconPaths = {
+ find:'M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM15 15l6 6',
  people:'M3 20v-2a6 6 0 0 1 12 0v2M5 7a4 4 0 1 0 8 0 4 4 0 1 0-8 0M16 4a4 4 0 0 1 0 7M17 14q4 1 4 6',
  clock:'M12 7v5l4 2M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0',
  plugin:'M4 4h6v-1a2 2 0 0 1 4 0v1h6v6a2 2 0 1 0 0 4v6H4v-6a2 2 0 1 0 0-4Z',
  play:'M6 4l13 8-13 8Z',
+ pipette:'M19 3a2.1 2.1 0 0 0-3 0l-3 3 5 5 3-3a2.1 2.1 0 0 0 0-3ZM11 4l9 9M14 8l-9 9-2 4 4-2 9-9',
  path:'M3 21 6 8l9-4 5 5-4 9ZM3 21l7-7M10 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
  undo:'M9 4 4 9l5 5 M4 9h10a6 6 0 0 1 0 12h-3',
  redo:'M15 4l5 5-5 5 M20 9H10a6 6 0 0 0 0 12h3',
@@ -59,7 +61,9 @@ function bounds(){
  return {x,y,w:right-x,h:bottom-y}
 }
 function move(dx,dy){
- if(!doc.layout&&selection.size&&(dx||dy))apply({move:[[...selection],dx,dy]})
+ if(doc.layout||!selection.size||!(dx||dy))return
+ if(pick()?.group)patch({x:pick().x+dx,y:pick().y+dy})
+ else apply({move:[[...selection],dx,dy]})
 }
 const blank=()=>({version:1,width:1200,height:800,background:'#ffffff',layers:[]})
 function example(){
@@ -86,8 +90,69 @@ function notice(s){
  timer=setTimeout(()=>$('notice').hidden=true,2800)
 }
 let activeFrame=0
-function apply(cmd,indices=selection,images=pictures){
- if(shared&&!receiving&&(!(cmd.move||cmd.delete||cmd.set||cmd.visibility!==undefined||cmd.insert?.[0]===doc.layers.length)||cmd.set?.[1]?.link||cmd.insert?.[1]?.link)){
+const plainKeys=new Set(['kind','style','x','y','w','h','color','hidden','text','bold','stroke','name'])
+function plainShape(l){
+ if(l.kind!=='rect'&&l.kind!=='ellipse')return false
+ for(const key in l)if(!plainKeys.has(key))return false
+ const s=l.style
+ if(s==null)return true
+ if(typeof s!=='object'||Array.isArray(s))return false
+ for(const key in s)if(key!=='opacity'&&key!=='radius')return false
+ return true
+}
+// Key order and defaults mirror Rust serialization of plain shapes.
+function shapeStyle(opacity,radius){
+ if(opacity==null)return radius?{radius}:{}
+ return radius?{opacity,radius}:{opacity}
+}
+function plainState({version,width,height,background,layers}){
+ const styles=new Map()
+ const shapes=layers.map(({kind,style:s,x,y,w,h,color,hidden=false,text='',bold=false,stroke=0,name})=>{
+  let style
+  if(s){
+   // Rust validated 0..100 opacity. Reserve 101 for the implicit default.
+   const {opacity,radius=0}=s,key=radius*102+(opacity??101)
+   style=styles.get(key)
+   if(!style){
+    style=shapeStyle(opacity,radius)
+    // Bound the per-open palette even when every layer has a different style.
+    if(styles.size<256)styles.set(key,Object.freeze(style))
+   }
+  }
+  const layer=style?{kind,style,x,y,w,h,color,hidden,text,bold,stroke}:{kind,x,y,w,h,color,hidden,text,bold,stroke}
+  if(name!=null)layer.name=name
+  return layer
+ })
+ return [{version,width,height,background,layers:shapes},false,false,0,1]
+}
+function needsAngular(cmd){
+ const angular=l=>l?.style?.gradient?.kind==='angular'
+ const frames=cmd.open?.version===2?cmd.open.frames:[cmd.open]
+ return cmd.theme?.some(e=>angular(e.component?.[1]))||angular(cmd.appearance)||angular(cmd.set?.[1])||angular(cmd.insert?.[1])||angular(cmd.merge?.[2])||
+  frames?.some(f=>f?.layers?.some(angular))
+}
+// New layers array; untouched layer objects are reused.
+function shifted(ids,dx,dy){
+ const layers=doc.layers.slice()
+ for(const i of ids){
+  const l=layers[i]
+  layers[i]={...l,x:l.x+dx,y:l.y+dy}
+ }
+ return layers
+}
+function patched(delta){
+ if(delta.move)return {...doc,layers:shifted(...delta.move)}
+ if(!delta.replace)return delta
+ const layers=doc.layers.slice()
+ for(const [i,l] of delta.replace)layers[i]=l
+ return {...doc,layers}
+}
+function apply(cmd,indices=selection,images=pictures,source,prepare){
+ if(typeof ctx.createConicGradient!=='function'&&needsAngular(cmd)){
+  notice('이 브라우저에서는 각도형 그라디언트를 사용할 수 없습니다.')
+  return false
+ }
+ if(shared&&!receiving&&(!(cmd.move||cmd.delete||cmd.set||cmd.effects||cmd.appearance||cmd.visibility!==undefined||cmd.insert?.[0]===doc.layers.length)||cmd.set?.[1]?.link||cmd.insert?.[1]?.link)){
   notice('동시 편집 중에는 추가·삭제·이동·속성 변경만 가능합니다.')
   sync()
   return false
@@ -97,15 +162,29 @@ function apply(cmd,indices=selection,images=pictures){
   sync()
   return false
  }
- const bytes=new TextEncoder().encode(JSON.stringify(cmd.open?.version===2?{load:cmd.open}:cmd))
- const ptr=wasm.buffer(bytes.length)
- if(ptr)new Uint8Array(wasm.memory.buffer,ptr,bytes.length).set(bytes)
- const index=cmd.set&&!doc.layout&&!cmd.set[1].link?cmd.set[0]:-1
- const n=ptr && wasm.apply(!!cmd.move,index)
+ const book=cmd.open?.version===2
+ const bytes=source||new TextEncoder().encode(JSON.stringify(book?{load:cmd.open}:cmd))
+ const length=bytes.length+(source?9:0)
+ const ptr=wasm.buffer(length)
+ if(ptr){
+  const input=new Uint8Array(wasm.memory.buffer,ptr,length)
+  if(source){
+   new TextEncoder().encodeInto(book?'{"load":':'{"open":',input)
+   input.set(bytes,8)
+   input[length-1]=125
+  }else input.set(bytes)
+ }
+ // Compact results for multi-layer edits (-3) and history (-2).
+ const sparse=cmd.theme||cmd.effects||cmd.appearance||cmd.set?.[1]?.link||cmd.group||cmd.ungroup||cmd.swap||cmd.visibility!==undefined
+ const index=sparse?-3:cmd==='undo'||cmd==='redo'?-2:cmd.set&&!doc.layout?cmd.set[0]:-1
+ // Large plain v1 files need only Rust's validation ACK; source holds the same bytes JS parsed.
+ const reuse=!!source&&cmd.open?.version===1&&cmd.open.layout==null&&cmd.open.layers.length>=10000&&cmd.open.layers.every(plainShape)
+ const n=ptr && wasm.apply(!!cmd.move||reuse,index)
  if(!n){notice(cmd.open?'올바른 Inkplane 문서가 아닙니다.':'값이나 레이어 수를 확인하세요.'); if(doc)sync(); return false}
+ if($('findDialog').open)$('findDialog').close()
  const response=()=>JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,wasm.buffer(0),n)))
  if(cmd.move||index>=0){
-  const layers=doc.layers.slice()
+  const layers=cmd.move?shifted(...cmd.move):doc.layers.slice()
   if(index>=0){
    layers[index]=response()
    const row=layerList.querySelector('[data-pos="'+(layers.length-1-index)+'"]')
@@ -113,12 +192,6 @@ function apply(cmd,indices=selection,images=pictures){
     const next=layerRow(layers[index],index)
     next.dataset.pos=row.dataset.pos
     row.replaceWith(next)
-   }
-  }else{
-   const [ids,dx,dy]=cmd.move
-   for(const i of ids){
-    const l=layers[i]
-    layers[i]={...l,x:l.x+dx,y:l.y+dy}
    }
   }
   doc={...doc,layers}
@@ -131,20 +204,31 @@ function apply(cmd,indices=selection,images=pictures){
   sendState(cmd)
   return true
  }
- const [state,undo,redo,active,total]=response()
+ const [state,undo,redo,active,total]=reuse?plainState(cmd.open):response()
  pictures=images
- const resized=doc&&(state.width!==doc.width||state.height!==doc.height)
+ const resized=doc&&!state.move&&!state.replace&&(state.width!==doc.width||state.height!==doc.height)
  painted=undefined
- doc=state
+ doc=patched(state)
+ if(cmd.open||active!==activeFrame||cmd==='dropframe')anchorMenu.replaceChildren()
  activeFrame=active
  const boards=$('boards')
- if(boards.length!==total)boards.replaceChildren(...Array.from({length:total},(_,i)=>new Option('프레임 '+(i+1),i)))
+ if(boards.length!==total){
+  boards.replaceChildren(...Array.from({length:total},(_,i)=>new Option('프레임 '+(i+1),i)))
+  const jump=$('jump')
+  jump.length=5
+  for(let n=1;n<=8;n++){
+   const option=new Option('프레임 '+n,'frame'+n)
+   option.disabled=n>total
+   jump.add(option)
+  }
+ }
  boards.selectedIndex=active
  $('addFrame').disabled=$('copyFrame').disabled=total>=8
  $('dropFrame').disabled=total===1
  renderRows(true)
+ prepare?.()
  choose(indices)
- if(resized&&autoFit)fit()
+ if(!prepare&&resized&&autoFit)fit()
  $('undo').disabled=!!shared||!undo
  $('redo').disabled=!!shared||!redo
  if(cmd.open)resetBackup()
@@ -156,21 +240,33 @@ function apply(cmd,indices=selection,images=pictures){
 function members(i){
  const g=doc.layers[i]?.group
  if(!g)return i<0?[]:[i]
- return doc.layers.flatMap((l,j)=>l.group===g?[j]:[])
+ const ids=[]
+ for(let j=0;j<doc.layers.length;j++)if(doc.layers[j].group===g)ids.push(j)
+ return ids
 }
 function choose(indices){
  editing=false
+ const previous=single()
  selection=typeof indices==='number'?new Set(members(indices)):new Set(indices)
+ if(single()!==previous&&anchorMenu.length)anchorMenu.selectedIndex=0
  sync()
  if(shared&&shared.ids.length===doc.layers.length)presence()
 }
 function toggle(i){
- const next=new Set(selection)
+ // A lone group member counts as its whole group, so toggling never leaves a partial group.
+ const next=new Set(pick()?.group?members(single()):selection),had=next.has(i)
  for(const j of members(i)){
-  if(selection.has(i))next.delete(j)
+  if(had)next.delete(j)
   else next.add(j)
  }
  choose(next)
+}
+$('selectGroup').onclick=()=>choose(single())
+$('editMember').onclick=()=>{
+ if($('editMember').hidden)return
+ let top=-1
+ for(const i of selection)if(i>top)top=i
+ choose([top])
 }
 function selectVisible(matches){
  const excluded=new Set()
@@ -193,6 +289,9 @@ function setColor(color){
  else paper(doc.width,doc.height,color)
 }
 function sync(){
+ // Never sample into a new selection or a replacement document.
+ if(tool==='eyedropper')setTool('select',false)
+ $('sampleColor').disabled=!canSample()
  const l=pick(),t=l?.kind==='text',multi=selection.size>1
  const box=multi?bounds():l
  $('count').textContent=doc.layers.length
@@ -202,14 +301,24 @@ function sync(){
  syncReuse(l,box)
  const group=items[0]?.group
  const grouped=group&&items.every(item=>item.group===group)
+ const member=l?.group
+ $('selectGroup').hidden=!member
+ $('editMember').hidden=$('ungroup').hidden=!grouped||!!member
  $('group').hidden=!!doc.layout||!multi||items.some(item=>item.group||item.hidden!==items[0].hidden)
- $('ungroup').hidden=!grouped
- $('kind').textContent=grouped?'그룹 '+group+' · '+selection.size+'개':multi?selection.size+'개 선택':l?names[l.kind]:'아트보드'
+ $('kind').textContent=member?'그룹 '+member+' · '+names[l.kind]:grouped?'그룹 '+group+' · '+selection.size+'개':multi?selection.size+'개 선택':l?names[l.kind]:'아트보드'
  $('geo').textContent=multi?'선택 영역':l?'위치 및 크기':'크기'
+ const input=$('layerName'),name=l?.name||''
+ $('nameRow').hidden=!l
+ // A peer can edit another property while this name is still being typed.
+ if(!receiving||!shared||!l||document.activeElement!==input||input.defaultValue!==name){
+  if(input.defaultValue!==name)input.defaultValue=name
+  input.value=name
+ }
+ input.placeholder=l?autoName(l,single()):''
  $('type').hidden=!t
  $('text').value=l?.text||''
  $('bold').setAttribute('aria-pressed',!!l?.bold)
- $('order').hidden=!box
+ $('order').hidden=!box||!!member
  $('align').hidden=$('up').parentElement.hidden=!l
  $('order').firstElementChild.textContent=multi?'선택한 레이어':'레이어 순서'
  $('fill').parentElement.hidden=multi||!!l?.image
@@ -279,20 +388,23 @@ function renderRows(reset=false){
   row=row.nextElementSibling
  }
 }
+function autoName(item,i){return item.kind==='text'?item.text:names[item.kind]+' '+(i+1)}
 function layerRow(item,i){
   const row=document.createElement('div'),label=document.createElement('button'),eye=document.createElement('button')
   label.setAttribute('aria-pressed',false)
   row.className='layer'+(item.hidden?' muted':'')
   const span=document.createElement('span')
-  span.textContent=item.kind==='text'?item.text:names[item.kind]+' '+(i+1)
+  span.textContent=item.name||autoName(item,i)
   if(item.link)span.textContent=item.link[1]+" · "+span.textContent
   if(item.group)span.textContent='그룹 '+item.group+' · '+span.textContent
+  label.title=span.textContent
   label.append(span)
   icon(label,item.image?'sample':item.kind)
   label.firstChild.style.color=item.color
   label.firstChild.style.filter='brightness(1.35) drop-shadow(0 0 1px #ffffff70)'
   if(parseInt(item.color.slice(1),16)<0x303030)label.firstChild.style.color='#aaaab5'
-  label.onclick=e=>{if(e.shiftKey)toggle(i);else{choose(i);closePanels()}}
+  label.onclick=e=>{if(e.shiftKey)toggle(i);else{choose(e.ctrlKey||e.metaKey?[i]:i);closePanels()}}
+  label.ondblclick=e=>{if(!e.shiftKey)choose([i])}
   eye.title=item.hidden?'표시':'숨기기'
   icon(eye,item.hidden?'off':'eye')
   eye.onclick=()=>{
@@ -303,14 +415,17 @@ function layerRow(item,i){
   row.append(label,eye)
   return row
 }
-function setTool(name){
+function setTool(name,draw=true){
  if(draft.length&&name!==tool)return notice('Enter로 경로를 완성하거나 Esc로 취소하세요.')
  if(name!==tool||name==='select'){editing=false;$('nodes').setAttribute('aria-pressed',false)}
+ if(tool==='eyedropper'&&name!==tool)hideSample()
  tool=name
+ $('sampleColor').setAttribute('aria-pressed',tool==='eyedropper')
+ if(name!=='select')stopRamp()
  document.querySelectorAll('[data-tool]').forEach(b=>b.classList.toggle('active',b.dataset.tool===tool))
  canvas.style.cursor=space||tool==='hand'?'grab':tool==='select'?'default':tool==='text'?'text':'crosshair'
  closePanels()
- paint()
+ if(draw)paint()
 }
 function closePanels(){for(const id of ['left','right'])$(id).classList.remove('shown')}
 function newLayer(kind,x,y,w,h){
@@ -325,9 +440,9 @@ function editText(){
  if(innerWidth<=820)$('right').classList.add('shown')
  $('text').select()
 }
-function remove(){if(selection.size)apply({delete:[...selection]},-1)}
+function remove(){if(selection.size&&!pick()?.group)apply({delete:[...selection]},-1)}
 function duplicate(){
- if(!selection.size)return
+ if(!selection.size||pick()?.group)return
  const copies=Array.from(selection,(_,i)=>doc.layers.length+i)
  if(apply({duplicate:[...selection]},copies)){
   setTool('select')

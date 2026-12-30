@@ -13,11 +13,12 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' templates and
   await page.goto(pathToFileURL('target/Inkplane.html').href+'?lang=en')
   assert.equal(await page.locator('html').getAttribute('lang'),'en')
   assert.equal(await page.innerText('#save'),'Save')
+  const expected=await page.evaluate(()=>typeof CanvasRenderingContext2D.prototype.createConicGradient==='function'?14:12)
   const names=new Set()
-  for(let i=0;i<10;i++){
+  for(let i=0;i<expected;i++){
    await page.click('#templates')
    const cards=page.locator('#gallery button')
-   assert.equal(await cards.count(),10)
+   assert.equal(await cards.count(),expected)
    if(!i&&engine===chromium)await page.screenshot({path:'target/gallery.png'})
    await cards.nth(i).click()
    names.add(await page.inputValue('#title'))
@@ -27,7 +28,8 @@ for(const engine of [chromium,firefox,webkit])test(engine.name()+' templates and
    }))
    assert.doesNotMatch(await page.locator('body').innerText(),/[가-힣]/)
   }
-  assert.equal(names.size,10)
+  assert.equal(names.size,expected)
+  assert.ok(names.has('Chroma'))
   assert.deepEqual(errors,[])
  }finally{await browser.close()}
 })

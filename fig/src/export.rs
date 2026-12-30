@@ -14,6 +14,15 @@ fn color(hex: &str) -> K {
     ])
 }
 
+fn solid(hex: &str, opacity: f32) -> K {
+    object([
+        (F::Type, K::from(PaintType::Solid)),
+        (F::Visible, K::Bool(true)),
+        (F::Opacity, K::Float(opacity)),
+        (F::Color, color(hex)),
+    ])
+}
+
 fn paint(hex: &str, end: Option<&str>) -> K {
     let fill = if let Some(end) = end {
         let stop =
@@ -36,14 +45,27 @@ fn paint(hex: &str, end: Option<&str>) -> K {
             ),
         ])
     } else {
-        object([
-            (F::Type, K::from(PaintType::Solid)),
-            (F::Visible, K::Bool(true)),
-            (F::Opacity, K::Float(1.)),
-            (F::Color, color(hex)),
-        ])
+        solid(hex, 1.)
     };
     K::Array(vec![fill])
+}
+
+fn inner_shadow(shadow: &Value) -> K {
+    let num = |key: &str| shadow[key].as_f64().unwrap() as f32;
+    let mut tint = color(shadow["color"].as_str().unwrap());
+    schema::WireMut::set(&mut tint, F::A, K::Float(num("opacity") / 100.));
+    object([
+        (F::Type, K::from(schema::EffectType::InnerShadow)),
+        (F::Visible, K::Bool(true)),
+        (F::BlendMode, K::from(schema::BlendMode::Normal)),
+        (F::Color, tint),
+        (
+            F::Offset,
+            object([(F::X, K::Float(num("x"))), (F::Y, K::Float(num("y")))]),
+        ),
+        (F::Radius, K::Float(num("blur"))),
+        (F::Spread, K::Float(num("spread"))),
+    ])
 }
 
 fn text_fields(l: &Value) -> kiwi::Fields {
@@ -152,12 +174,15 @@ fn opacity(style: &Value) -> Result<u8, &'static str> {
     if let Some(fields) = style.as_object() {
         for (key, value) in fields {
             let supported = match key.as_str() {
-                "opacity" | "gradient" | "alignText" | "fontSize" => true,
+                "opacity" | "alignText" | "fontSize" => true,
+                "gradient" => value.is_null() || value.is_string(),
                 "shadow" | "blur" => value == 0,
                 "flipX" | "flipY" => value == false,
                 "mask" => value == "",
                 "font" => value != "system-ui",
-                "rotation" | "leading" | "tracking" => true,
+                "rotation" | "leading" | "tracking" | "radius" | "innerShadow" => true,
+                // Inkplane composites the fill and border separately, so layer alpha can differ.
+                "border" => value.is_null() || style["opacity"].as_u64().unwrap_or(100) == 100,
                 _ => false,
             };
             if !supported {
@@ -179,6 +204,16 @@ fn shape_opacity() {
         );
     }
     assert!(opacity(&json!({"opacity":37,"blur":1})).is_err());
+    assert_eq!(opacity(&json!({"gradient":"#ffffff"})), Ok(100));
+    assert!(opacity(&json!({"blend":"multiply"})).is_err());
+    let border = json!({"color":"#112233","width":5,"opacity":37,"align":"center"});
+    assert_eq!(opacity(&json!({"border":border,"radius":8})), Ok(100));
+    assert!(opacity(&json!({"border":border,"opacity":40})).is_err());
+    assert!(opacity(&json!({"border":border,"glass":{}})).is_err());
+    assert!(
+        opacity(&json!({"gradient":{"kind":"linear","angle":0,"end":"#112233","stops":[]}}))
+            .is_err()
+    );
 }
 
 #[test]
@@ -204,6 +239,24 @@ fn multiline_and_gradient() {
     assert_eq!(stops[1].f32(F::Position), Some(1.));
 }
 
+fn active_frame(doc: Value) -> Result<Value, Box<dyn Error>> {
+    let mut project = inkplane::Project::default();
+    let key = if doc["version"] == 2 { "load" } else { "open" };
+    project.apply(&serde_json::json!({(key):doc}).to_string())?;
+    let mut frame = serde_json::to_value(project.current().document())?;
+    let mut mapped = false;
+    for layer in frame["layers"].as_array_mut().unwrap() {
+        if layer["style"]["font"] == "system-ui" {
+            layer["style"]["font"] = Value::String(String::new());
+            mapped = true;
+        }
+    }
+    if mapped {
+        eprintln!("Mapped system-ui to Inter; verify text widths in Figma.")
+    }
+    Ok(frame)
+}
+
 pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut doc: Value = serde_json::from_slice(project)?;
     let assets = doc
@@ -211,9 +264,7 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         .ok_or("invalid document")?
         .remove("assets")
         .unwrap_or_default();
-    let mut editor = inkplane::Editor::default();
-    editor.apply(&serde_json::json!({"open":doc}).to_string())?;
-    let doc = serde_json::to_value(editor.document())?;
+    let doc = active_frame(doc)?;
     let mut file = figfile::parse_fig(data)?;
     if file.product != figfile::Product::Design {
         return Err("expected design".into());
@@ -281,15 +332,40 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
                 extra.push((F::FillPaints, K::Array(vec![])));
                 extra.push((F::StrokeWeight, K::Float(num(&l["stroke"]))));
             }
+            if let Some(radius) = style["radius"].as_u64() {
+                extra.push((F::CornerRadius, K::Float(radius as f32)));
+            }
+            let border = &style["border"];
+            if border.is_object() {
+                use schema::StrokeAlign;
+                let align = match border["align"].as_str() {
+                    Some("inside") => StrokeAlign::Inside,
+                    Some("center") => StrokeAlign::Center,
+                    Some("outside") => StrokeAlign::Outside,
+                    _ => return Err("unsupported border alignment".into()),
+                };
+                let hex = border["color"].as_str().ok_or("missing border color")?;
+                let stroke = solid(hex, num(&border["opacity"]) / 100.);
+                extra.extend([
+                    (F::StrokePaints, K::Array(vec![stroke])),
+                    (F::StrokeWeight, K::Float(num(&border["width"]))),
+                    (F::StrokeAlign, K::from(align)),
+                ]);
+            }
+            let shadow = &style["innerShadow"];
+            if shadow.is_object() {
+                extra.push((F::Effects, K::Array(vec![inner_shadow(shadow)])));
+            }
+            let name = l["name"].as_str().unwrap_or_default();
             let id = match l["kind"].as_str() {
                 Some("image") => {
                     extra[0].1 =
                         super::assets::bitmap(&hashes[&l["image"]["id"].as_u64().unwrap()]);
-                    g.add_shape_at(parent, ShapeKind::Rectangle, "Image", size, at, extra)?
+                    g.add_shape_at(parent, ShapeKind::Rectangle, name, size, at, extra)?
                 }
                 Some("path") => {
                     let fields = super::assets::polygon(&mut g, l, size)?;
-                    let id = g.add_vector_at(parent, "Polygon", size, at, fields)?;
+                    let id = g.add_vector_at(parent, name, size, at, fields)?;
                     g.set_fields(id, extra)?;
                     id
                 }
@@ -297,7 +373,7 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
                     if style["fontSize"].is_null() && size.1 > 1024. {
                         return Err("set a font size up to 1024".into());
                     }
-                    let id = g.add_text_at(parent, "Inkplane", size, at, text_fields(l))?;
+                    let id = g.add_text_at(parent, name, size, at, text_fields(l))?;
                     g.set_fields(id, extra)?;
                     id
                 }
@@ -307,7 +383,7 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
                     } else {
                         ShapeKind::Ellipse
                     };
-                    g.add_shape_at(parent, shape, "Inkplane", size, at, extra)?
+                    g.add_shape_at(parent, shape, name, size, at, extra)?
                 }
                 _ => return Err("unsupported layer type".into()),
             };
@@ -352,8 +428,20 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         let read = super::layer(n, n.x, n.y, n.opacity, &mut decoded, &parsed.images)
             .ok_or("missing layer")?;
         let end = l["style"]["gradient"].as_str().map(str::to_ascii_uppercase);
+        let mut border = l["style"]["border"].clone();
+        if let Some(hex) = border["color"].as_str().map(str::to_ascii_uppercase) {
+            border["color"] = hex.into();
+        }
+        let mut shadow = l["style"]["innerShadow"].clone();
+        if let Some(hex) = shadow["color"].as_str().map(str::to_ascii_uppercase) {
+            shadow["color"] = hex.into();
+        }
         if read["style"]["opacity"] != opacity(&l["style"])?
+            || read["style"]["innerShadow"] != shadow
+            || read["style"]["border"] != border
+            || read["style"]["radius"] != l["style"]["radius"]
             || read["kind"] != l["kind"]
+            || read["name"] != l["name"]
             || read["style"]["gradient"].as_str() != end.as_deref()
             || (l["kind"] == "text"
                 && (read["text"] != l["text"]
@@ -383,4 +471,17 @@ pub fn append(data: &[u8], project: &[u8]) -> Result<Vec<u8>, Box<dyn Error>> {
         }
     }
     Ok(out)
+}
+
+#[test]
+fn active_design_frame_only() {
+    let f = serde_json::json!({"version":1,"width":300,"height":200,"background":"#ffffff","layers":[]});
+    let mut selected = f.clone();
+    selected["layers"] = serde_json::json!([{"kind":"text","x":12,"y":12,"w":100,"h":18,"text":"Title","style":{"font":"system-ui"},"color":"#112233"}]);
+    let mut book = serde_json::json!({"version":2,"active":1,"frames":[f,selected]});
+    let doc = active_frame(book.clone()).unwrap();
+    assert_eq!(doc["layers"][0]["text"], "Title");
+    assert_eq!(doc["layers"][0]["style"]["font"], "");
+    book["active"] = serde_json::json!(2);
+    assert!(active_frame(book).is_err());
 }

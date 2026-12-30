@@ -1,14 +1,23 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 
+pub mod analysis;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod blur;
+mod color;
+mod constraints;
+#[cfg(any(test, target_arch = "wasm32"))]
+mod glass;
 mod layout;
+mod paint;
 mod project;
+mod theme;
 use layout::Layout;
-#[cfg(target_arch = "wasm32")]
+use project::Jump;
+#[cfg(any(test, target_arch = "wasm32"))]
 mod wasm;
-pub use project::Project;
+use color::Color;
+pub use project::{Change, Project};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,29 +30,66 @@ enum Kind {
 }
 
 type Node = [i32; 4];
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 struct Style {
+    #[serde(skip_serializing_if = "is_zero")]
+    pin_x: constraints::Pin,
+    #[serde(skip_serializing_if = "is_zero")]
+    pin_y: constraints::Pin,
+    #[serde(skip_serializing_if = "is_zero")]
     rotation: i16,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     flip_x: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     flip_y: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
     opacity: Option<u8>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     mask: String,
-    gradient: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gradient: Option<paint::Gradient>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blend: Option<Box<str>>,
+    #[serde(skip_serializing_if = "is_zero")]
     shadow: u8,
+    #[serde(skip_serializing_if = "is_zero")]
     blur: u8,
+    #[serde(skip_serializing_if = "String::is_empty")]
     font: String,
+    #[serde(skip_serializing_if = "is_zero")]
     tracking: i16,
+    #[serde(skip_serializing_if = "Option::is_none")]
     leading: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     font_size: Option<u16>,
+    #[serde(skip_serializing_if = "String::is_empty")]
     align_text: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    radius: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    glass: Option<paint::Glass>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    border: Option<Box<paint::Border>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inner_shadow: Option<Box<paint::InnerShadow>>,
 }
+
+fn is_zero<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
 impl Style {
     fn valid(&self) -> bool {
         self.rotation.unsigned_abs() <= 360
             && self.opacity.unwrap_or(100) <= 100
-            && matches!(self.mask.as_str(), "" | "ellipse" | "diamond")
-            && self.gradient.as_deref().is_none_or(color_ok)
+            && matches!(self.mask.as_str(), "" | "ellipse" | "diamond" | "hexagon")
+            && self.gradient.as_ref().is_none_or(paint::Gradient::valid)
+            && self
+                .blend
+                .as_deref()
+                .is_none_or(|b| paint::BLENDS.contains(&b))
             && self.shadow <= 64
             && self.blur <= 64
             && matches!(
@@ -54,6 +100,13 @@ impl Style {
             && (50..=300).contains(&self.leading.unwrap_or(120))
             && (1..=1024).contains(&self.font_size.unwrap_or(16))
             && matches!(self.align_text.as_str(), "" | "left" | "center" | "right")
+            && self.radius <= 8192
+            && self.border.as_deref().is_none_or(paint::Border::valid)
+            && self
+                .inner_shadow
+                .as_deref()
+                .is_none_or(paint::InnerShadow::valid)
+            && self.glass.as_ref().is_none_or(paint::Glass::valid)
     }
 }
 
@@ -103,17 +156,18 @@ struct ImageCrop {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Layer {
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    jump: String,
+    #[serde(default, skip_serializing_if = "Jump::is_none")]
+    jump: Jump,
+    // Rare tuples are boxed to keep plain layers small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    link: Option<(String, String)>,
+    link: Option<Box<(String, String)>>,
     kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     style: Option<Box<Style>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     points: Vec<Node>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    boolean: Option<(String, Vec<Node>)>,
+    boolean: Option<Box<(String, Vec<Node>)>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     open: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -122,7 +176,7 @@ struct Layer {
     y: i32,
     w: i32,
     h: i32,
-    color: String,
+    color: Color,
     #[serde(default)]
     hidden: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -133,6 +187,20 @@ struct Layer {
     bold: bool,
     #[serde(default)]
     stroke: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    name: Option<Box<str>>,
+}
+
+/// 1-80 characters on one line, without outer whitespace.
+pub fn valid_layer_name(name: &str) -> bool {
+    !name.is_empty() && name.trim() == name && valid_name_fragment(name)
+}
+
+fn valid_name_fragment(name: &str) -> bool {
+    name.chars().take(81).count() <= 80
+        && !name
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
 }
 
 fn color_ok(value: &str) -> bool {
@@ -140,6 +208,7 @@ fn color_ok(value: &str) -> bool {
 }
 
 const MAX_COORD: u32 = 32768;
+const MAX_TEXT_BYTES: usize = 1024;
 
 impl Layer {
     fn can_move(&self, dx: i32, dy: i32) -> bool {
@@ -149,35 +218,49 @@ impl Layer {
         })
     }
 
+    fn valid_size(&self, w: i32, h: i32) -> bool {
+        (1..=16384).contains(&w)
+            && (1..=16384).contains(&h)
+            && (self.kind != Kind::Text || h <= 1024)
+    }
+
     fn valid(&self) -> bool {
-        matches!(
-            self.jump.as_str(),
-            "" | "next" | "previous" | "first" | "last"
-        ) && self.can_move(0, 0)
-            && (1..=16384).contains(&self.w)
-            && (1..=16384).contains(&self.h)
-            && color_ok(&self.color)
+        self.jump != Jump::Invalid
+            && self.name.as_deref().is_none_or(valid_layer_name)
+            && self.can_move(0, 0)
+            && self.valid_size(self.w, self.h)
             && (self.kind == Kind::Image) == self.image.is_some()
             && self.image.as_ref().is_none_or(|c| {
                 self.stroke == 0 && (100..=500).contains(&c.zoom) && c.fx <= 100 && c.fy <= 100
             })
-            && self.text.len() <= 1024
+            && self.text.len() <= MAX_TEXT_BYTES
             && !self.text.chars().any(|c| c.is_control() && c != '\n')
-            && self.style.as_deref().is_none_or(Style::valid)
+            && self.style.as_deref().is_none_or(|s| {
+                s.valid()
+                    && (s.radius == 0 || matches!(self.kind, Kind::Rect | Kind::Image))
+                    && (self.kind != Kind::Image
+                        || !matches!(s.gradient, Some(paint::Gradient::Fill(_))))
+                    && (s.glass.is_none()
+                        || matches!(self.kind, Kind::Rect | Kind::Ellipse)
+                            && self.stroke == 0
+                            && s.blur == 0)
+                    && (s.border.is_none() && s.inner_shadow.is_none()
+                        || matches!(self.kind, Kind::Rect | Kind::Ellipse | Kind::Image)
+                            && self.stroke == 0)
+            })
             && (if self.kind == Kind::Path {
                 valid_nodes(&self.points)
                     && (!self.open || self.stroke > 0)
-                    && self.boolean.as_ref().is_none_or(|(op, b)| {
+                    && self.boolean.as_deref().is_none_or(|(op, b)| {
                         self.stroke == 0
-                            && matches!(op.as_str(), "union" | "subtract" | "intersect")
+                            && matches!(op.as_str(), "union" | "subtract" | "intersect" | "xor")
                             && valid_nodes(b)
                     })
             } else {
                 self.points.is_empty() && self.boolean.is_none() && !self.open
             })
             && (0..=128).contains(&self.stroke)
-            && (self.kind != Kind::Text
-                || (self.h <= 1024 && self.stroke == 0 && !self.text.trim().is_empty()))
+            && (self.kind != Kind::Text || (self.stroke == 0 && !self.text.trim().is_empty()))
     }
 
     fn contains(&self, x: f64, y: f64) -> bool {
@@ -197,7 +280,10 @@ impl Layer {
                 y = -y
             }
             let (a, b) = (x.abs() / half_w, y.abs() / half_h);
-            if (s.mask == "ellipse" && a * a + b * b > 1.) || (s.mask == "diamond" && a + b > 1.) {
+            if (s.mask == "ellipse" && a * a + b * b > 1.)
+                || (s.mask == "diamond" && a + b > 1.)
+                || (s.mask == "hexagon" && 2. * a + b > 2.)
+            {
                 return false;
             }
         }
@@ -214,16 +300,22 @@ impl Layer {
                 )
             };
             let a = hit(&self.points);
-            return match &self.boolean {
+            return match self.boolean.as_deref() {
                 None => a,
                 Some((op, p)) => match op.as_str() {
                     "union" => a || hit(p),
+                    "xor" => a != hit(p),
                     "subtract" => a && !hit(p),
                     _ => a && hit(p),
                 },
             };
         }
         let (dx, dy) = (x.abs(), y.abs());
+        let radius = self
+            .style
+            .as_ref()
+            .map_or(0., |s| f64::from(s.radius))
+            .min(half_w.min(half_h));
         let inside = |inset: f64| {
             let (a, b) = (half_w - inset, half_h - inset);
             if a <= 0. || b <= 0. {
@@ -231,10 +323,26 @@ impl Layer {
             }
             match self.kind {
                 Kind::Ellipse => (dx / a).powi(2) + (dy / b).powi(2) <= 1.,
-                _ => dx <= a && dy <= b,
+                _ => {
+                    if dx > a || dy > b {
+                        return false;
+                    }
+                    // A square corner stays square when grown (negative inset).
+                    if radius == 0. || radius <= inset {
+                        return true;
+                    }
+                    let r = radius - inset;
+                    let (qx, qy) = ((dx - a + r).max(0.), (dy - b + r).max(0.));
+                    qx * qx + qy * qy <= r * r
+                }
             }
         };
-        inside(0.) && (self.stroke == 0 || !inside(self.stroke as f64))
+        let outer = self
+            .style
+            .as_ref()
+            .and_then(|s| s.border.as_ref())
+            .map_or(0., |b| b.outer());
+        inside(-outer) && (self.stroke == 0 || !inside(self.stroke as f64))
     }
 }
 
@@ -374,6 +482,9 @@ impl Document {
         let layers = &mut self.layers;
         match op {
             Layout(next) => Ok(self.place(next, vec![], (self.width, self.height))),
+            Theme(entries) => self.apply_theme(entries),
+            Effects(batch) => self.apply_effects(batch),
+            Appearance(input) => self.apply_appearance(input),
             Place(next, positions, size) => Ok(self.place(next, positions, size)),
             Exchange(changes) => Ok(self.exchange(changes)),
             Insert(i, l) if i <= n && n < MAX_LAYERS && l.group.is_none() && l.valid() => {
@@ -381,7 +492,13 @@ impl Document {
                 Ok(Remove(i))
             }
             Remove(i) if i < n && layers[i].group.is_none() => Ok(Insert(i, layers.remove(i))),
-            Set(i, l) if i < n && layers[i].group.is_none() && l.group.is_none() && l.valid() => {
+            Set(i, l)
+                if i < n
+                    && layers[i].group == l.group
+                    && (l.group.is_none()
+                        || (l.hidden == layers[i].hidden && l.kind == layers[i].kind))
+                    && l.valid() =>
+            {
                 self.linked_set(i, l)
             }
             Merge(i, j, l)
@@ -447,6 +564,7 @@ impl Document {
             Paper(w, h, c)
                 if (1..=4096).contains(&w) && (1..=4096).contains(&h) && color_ok(&c) =>
             {
+                self.resize_free(w, h)?;
                 let inverse = Paper(
                     self.width,
                     self.height,
@@ -466,6 +584,9 @@ impl Document {
 enum Command {
     Open(Document),
     Layout(Option<Layout>),
+    Appearance(layout::Appearance),
+    Effects(Vec<layout::Effect>),
+    Theme(Vec<theme::Entry>),
     #[serde(skip)]
     Place(Option<Layout>, Vec<(i32, i32)>, (u32, u32)),
     #[serde(skip)]
@@ -631,4 +752,15 @@ impl Editor {
         }
         Ok(())
     }
+}
+
+#[test]
+fn plain_layer_storage_stays_small() {
+    let bytes = std::mem::size_of::<Layer>();
+    assert_eq!(std::mem::size_of::<Jump>(), 1);
+    assert!(bytes <= 136, "native layer size: {bytes}");
+    let sample: Layer =
+        serde_json::from_str(r##"{"kind":"rect","x":0,"y":0,"w":1,"h":1,"color":"#00cc77"}"##)
+            .unwrap();
+    assert_eq!(std::mem::size_of_val(&sample.color), 7);
 }

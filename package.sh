@@ -7,7 +7,7 @@ trap 'rm -rf "$work"' EXIT
 cp LICENSE target/Inkplane.html "$work/"
 # Keep the offline guides independent of repository images and badge servers.
 for guide in README.md README.ko.md; do
- sed '/^<p align="center">$/,/^<\/p>$/d; /^!\[/d' "$guide" > "$work/$guide"
+ sed '/^<details id="poster-demo">$/,/^<\/details>$/d; /^<p align="center">$/,/^<\/p>$/d; /^!\[/d' "$guide" > "$work/$guide"
 done
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$work/RUST-LIBRARY.html"
 name=$(node --input-type=module - "$work" <<'JS'

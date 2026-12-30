@@ -20,6 +20,16 @@ for(const [from,to] of [[a,b],[b,a]]){
 }
 await wait(b,()=>!!shared)
 if(!await b.evaluate(()=>doc.layers.length===1200&&doc.layers.at(-1).text==='서울🌐'.repeat(40)))throw Error('large sync')
+await a.evaluate(()=>{choose(0);patch({style:{radius:4,glass:glassPresets.clear}})})
+await wait(b,()=>doc.layers[0]?.style?.glass?.refraction===40&&doc.layers[0].style.radius===4)
+await b.evaluate(()=>{choose(0);styleChange('glass',{...pick().style.glass,tint:36})})
+await wait(a,()=>doc.layers[0].style.glass.tint===36)
+await a.evaluate(()=>patch({style:{blend:'multiply',gradient:{kind:'linear',angle:51,end:'#112233',stops:[{at:49,color:'#2255dd'}]}}}))
+await wait(b,()=>doc.layers[0].style.gradient?.stops?.[0].at===49&&doc.layers[0].style.blend==='multiply')
+await b.evaluate(()=>styleChange('gradient',{...pick().style.gradient,angle:112}))
+await wait(a,()=>doc.layers[0].style.gradient.angle===112)
+await a.evaluate(()=>patch({style:{}}))
+await wait(b,()=>!doc.layers[0].style.glass&&!doc.layers[0].style.radius&&!doc.layers[0].style.blend&&!doc.layers[0].style.gradient)
 for(const p of [a,b])await p.evaluate(()=>{
  const send=wire.send.bind(wire)
  const queue=[]

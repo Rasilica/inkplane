@@ -10,9 +10,17 @@ function savePlugins(){
  pluginUI()
 }
 installed.add(new Option('Indigo'))
+function pluginTargets(){
+ if(!selection.size||selection.size>4096)return false
+ for(const i of selection){
+  const l=doc.layers[i]
+  if(!l||l.hidden||l.image||(selection.size>1&&l.link))return false
+ }
+ return true
+}
 function pluginUI(){
  $('removePlugin').disabled=installed.selectedIndex<=0
- $('runPlugin').disabled=!pick()||!!pick().image
+ $('runPlugin').disabled=!pluginTargets()
  $('pluginError').textContent=temporaryPlugins?'브라우저에 저장할 수 없어 이 탭에서만 유지됩니다.':''
  previewPreset()
 }
@@ -87,13 +95,19 @@ $('removePlugin').onclick=()=>{
  savePlugins()
 }
 $('runPlugin').onclick=()=>{
- if(!pick()||pick().image)return
+ if(!pluginTargets())return pluginUI()
  const {color,stroke,...effects}=extensions[installed.selectedIndex].set
- const changes={}
- if(color!==undefined)changes.color=color
- if(stroke!==undefined)changes.stroke=stroke
- if(Object.keys(effects).length)changes.style={...pick().style,...effects}
- patch(changes)
+ const styled=Object.keys(effects).length>0
+ const batch=Array.from(selection,i=>{
+  const l=doc.layers[i]
+  return [i,color??l.color,stroke??l.stroke??0,styled?{...l.style,...effects}:l.style]
+ })
+ const [i,c,s,style]=batch[0]
+ const cmd=batch.length===1?{set:[i,{...pick(),color:c,stroke:s,style}]}:{effects:batch}
+ if(!apply(cmd)){
+  $('pluginError').textContent='효과가 이미 같거나 선택한 레이어에 적용할 수 없습니다.'
+  return
+ }
  $('pluginBox').close()
 }
 $('sharePlugin').onclick=()=>download(new Blob([JSON.stringify(extensions[installed.selectedIndex])]),'.plugin.json')
@@ -103,6 +117,8 @@ const live=()=>wire?.readyState==='open'
 const room=$('room')
 function role(edit){
  writer=edit
+ if(tool==='eyedropper')setTool('select')
+ $('sampleColor').disabled=!canSample()
  for(const el of document.querySelectorAll('main,header'))el.inert=!edit
  $('watch').hidden=edit
  $('handoff').disabled=!!shared||!edit||!live()
@@ -113,6 +129,7 @@ function leaveRoom(){
  const pc=peer
  const last=shared
  shared=null
+ showHistory()
  peer=wire=null
  clearTimeout(pc?.recoveryTimer)
  pc?.close()
@@ -129,7 +146,7 @@ function leaveRoom(){
  if(pc)notice('연결을 종료했습니다. 각자 파일을 저장하세요.')
 }
 function sendState(cmd){
- if(offline&&cmd&&!receiving&&!(cmd.move||cmd.set||cmd.visibility!==undefined))offline=null
+ if(offline&&cmd&&!receiving&&!(cmd.move||cmd.set||cmd.effects||cmd.appearance||cmd.visibility!==undefined))offline=null
  if(!live()||!writer||receiving)return
  if(doc.layers.some(l=>l.image))return leaveRoom()
  if(shared)return publishLayers(cmd)
@@ -262,6 +279,7 @@ async function signal(invite){
 }
 $('collab').onclick=$('watch').onclick=()=>{
  if(draft.length||drag)return notice('진행 중인 작업을 마치거나 Esc로 취소하세요.')
+ showHistory()
  room.showModal()
 }
 $('invite').onclick=()=>signal(true)

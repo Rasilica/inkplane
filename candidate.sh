@@ -2,6 +2,7 @@
 # Local release checks only. No network or publishing.
 set -eu
 cd "$(dirname "$0")"
+git diff --quiet || { echo "Review unstaged changes before packaging." >&2; exit 1; }
 export CARGO_NET_OFFLINE=true
 for manifest in Cargo.toml fig/Cargo.toml; do
   cargo fmt --manifest-path "$manifest" --check
@@ -16,12 +17,7 @@ trap 'rm -rf "$work"' EXIT
 version=$(node -p "require('fs').readFileSync('Cargo.toml','utf8').match(/^version = \"([^\"]+)\"/m)[1]")
 unzip -q "target/Inkplane-$version.zip" -d "$work/editor"
 mkdir "$work/source"
-export COPYFILE_DISABLE=1
-git ls-files -z > "$work/manifest"
-test -s "$work/manifest"
-tar -cf "$work/files.tar" --null -T "$work/manifest"
-tar -xf "$work/files.tar" -C "$work/source"
-rm "$work/files.tar" "$work/manifest"
+git checkout-index --all --prefix="$PWD/$work/source/"
 test -f "$work/source/Cargo.toml"
 test -f "$work/source/tests/ego-guard58.mjs"
 test ! -e "$work/source/SPEC.md"

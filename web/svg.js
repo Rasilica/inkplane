@@ -50,6 +50,11 @@ function parseSvg(source){
  attrs(root,'xmlns width height viewBox')
  const vb=root.getAttribute('viewBox')?.trim().split(/[ ,]+/).map(Number)
  if(vb)check(vb.length===4&&vb[0]===0&&vb[1]===0)
+ function hex(color){
+  if(/^#[a-f\d]{3}$/i.test(color))return '#'+[...color.slice(1)].map(c=>c+c).join('')
+  check(/^#[a-f\d]{6}$/i.test(color))
+  return color
+ }
  function number(el,k,fallback){
   const raw=el.getAttribute(k)
   if(raw===null&&fallback!==undefined)return fallback
@@ -64,10 +69,10 @@ function parseSvg(source){
   const kind=el.localName
   let layer
   if(kind==='rect'){
-   attrs(el,'x y width height fill stroke stroke-width')
+   attrs(el,'x y width height rx ry fill stroke stroke-width stroke-opacity')
    layer=newLayer(kind,n('x',0),n('y',0),n('width'),n('height'))
   }else if(kind==='ellipse'||kind==='circle'){
-   attrs(el,kind==='circle'?'cx cy r fill stroke stroke-width':'cx cy rx ry fill stroke stroke-width')
+   attrs(el,kind==='circle'?'cx cy r fill stroke stroke-width stroke-opacity':'cx cy rx ry fill stroke stroke-width stroke-opacity')
    const rx=n(kind==='circle'?'r':'rx'),ry=kind==='circle'?rx:n('ry')
    layer=newLayer('ellipse',n('cx',0)-rx,n('cy',0)-ry,2*rx,2*ry)
   }else if(kind==='path'){
@@ -89,16 +94,34 @@ function parseSvg(source){
   }
   let color=el.getAttribute('fill')??'#000000'
   if(el.hasAttribute('stroke')){
-   check(color==='none')
-   color=el.getAttribute('stroke')
-   const w=n('stroke-width',1)
+   const stroke=hex(el.getAttribute('stroke')),w=n('stroke-width',1)
    check(w>0)
-   layer.stroke=w
-   if(kind!=='path'){layer.x-=w/2;layer.y-=w/2;layer.w+=w;layer.h+=w}
+   if(color==='none'){
+    check(!el.hasAttribute('stroke-opacity'))
+    color=stroke
+    layer.stroke=w
+    if(kind!=='path'){layer.x-=w/2;layer.y-=w/2;layer.w+=w;layer.h+=w}
+   }else{
+    const a=n('stroke-opacity',1),opacity=Math.round(a*100)
+    check(kind!=='path'&&Number.isInteger(w)&&w<=128&&n('opacity',1)===1)
+    check(opacity>=1&&opacity<=100&&opacity/100===a)
+    layer.style={border:{color:stroke,width:w,opacity,align:'center'}}
+   }
+  }else check(!el.hasAttribute('stroke-opacity'))
+  layer.color=hex(color)
+  if(kind==='rect'&&(el.hasAttribute('rx')||el.hasAttribute('ry'))){
+   // A missing axis copies the other; SVG then clamps each axis to its own half side.
+   const rx=n('rx',el.hasAttribute('ry')?n('ry'):0),ry=n('ry',rx)
+   check(rx===ry&&rx>=0&&rx<=8192)
+   const width=n('width'),height=n('height'),r=Math.min(rx,width/2)
+   check(r===Math.min(rx,height/2))
+   if(r>0){
+    // SVG radii follow the stroke centre; layer radii follow the outer edge.
+    const outer=r+(layer.stroke||0)/2
+    check(outer<=8192&&(Number.isInteger(outer)||outer===Math.min(layer.w,layer.h)/2))
+    layer.style={...layer.style,radius:Math.ceil(outer)}
+   }
   }
-  if(/^#[a-f\d]{3}$/i.test(color))color='#'+[...color.slice(1)].map(c=>c+c).join('')
-  check(/^#[a-f\d]{6}$/i.test(color))
-  layer.color=color
   if(el.hasAttribute('opacity')){
    const alpha=n('opacity')
    check(alpha>=0&&alpha<=1)
@@ -109,7 +132,20 @@ function parseSvg(source){
  return result
 }
 
-function makeSvg(d){
+const svgStroke=l=>l.stroke*2<Math.min(l.w,l.h)||l.points?l.stroke:0
+// Layers that SVG vectors cannot reproduce; strict export and the PNG fallback share this.
+function svgUnsupported(l){
+ const s=l.style||{}
+ if(l.image||l.boolean||s.mask||s.blur||s.shadow||s.gradient||s.blend||s.glass||s.innerShadow)return true
+ // SVG opacity applies to the combined element, Inkplane composites each pass.
+ if(s.border&&(s.border.align!=='center'||(s.opacity??100)!==100))return true
+ // A centred SVG stroke cannot round the outer edge by half its width or less.
+ const radius=l.kind==='rect'?Math.min(s.radius||0,l.w/2,l.h/2):0
+ return radius>0&&radius<=svgStroke(l)/2
+}
+
+// base replaces the background and the first base.count layers with one rendered PNG.
+function makeSvg(d,base){
  const root=document.createElementNS(svgNS,'svg')
  function put(el,attrs){for(const [key,value] of Object.entries(attrs))el.setAttribute(key,value)}
  function add(tag,attrs){
@@ -120,17 +156,27 @@ function makeSvg(d){
  }
  const size={width:d.width,height:d.height}
  put(root,{...size,viewBox:[0,0,d.width,d.height].join(' ')})
- add('rect',{...size,fill:d.background})
- for(const l of d.layers){
+ if(base)add('image',{...size,href:base.href})
+ else add('rect',{...size,fill:d.background})
+ for(let i=base?.count??0;i<d.layers.length;i++){
+  const l=d.layers[i]
   if(l.hidden)continue
   const {kind,x,y,w,h,style:s={}}=l
-  if(l.image||l.boolean||s.mask||s.blur||s.shadow||s.gradient)throw Error('effect')
-  const t=l.stroke*2<Math.min(w,h)||l.points?l.stroke:0
+  if(svgUnsupported(l))throw Error('effect')
+  const t=svgStroke(l)
   const paint=t?{fill:'none',stroke:l.color,'stroke-width':t}:{fill:l.color}
+  if(s.border){
+   paint.stroke=s.border.color
+   paint['stroke-width']=s.border.width
+   paint['stroke-opacity']=s.border.opacity/100
+  }
   const cx=x+w/2,cy=y+h/2
   if(s.opacity!=null&&s.opacity!==100)paint.opacity=s.opacity/100
   if(s.rotation||s.flipX||s.flipY)paint.transform=['translate('+cx+' '+cy+')','rotate('+(s.rotation||0)+')','scale('+(s.flipX?-1:1)+' '+(s.flipY?-1:1)+')','translate('+(-cx)+' '+(-cy)+')'].join(' ')
-  if(kind==='rect')add(kind,{x:x+t/2,y:y+t/2,width:w-t,height:h-t,...paint})
+  if(kind==='rect'){
+   const radius=Math.min(s.radius||0,w/2,h/2)
+   add(kind,{x:x+t/2,y:y+t/2,width:w-t,height:h-t,...(radius&&{rx:radius-t/2}),...paint})
+  }
   else if(kind==='ellipse')add(kind,{cx,cy,rx:(w-t)/2,ry:(h-t)/2,...paint})
   else if(kind==='text'){
    const size=s.fontSize||h
@@ -167,8 +213,36 @@ $('svgFile').onchange=async e=>{
   if(token===pending)notice('SVG를 열 수 없습니다. 2 MB 이하의 기본 도형·텍스트 파일을 선택하세요.')
  }
 }
-$('svgOut').onclick=()=>{
+const SVG_RASTER_PIXELS=16000000,SVG_PNG_BYTES=12000000
+async function flattenedSvg(count){
+ const start=revision,source=doc,frame=activeFrame,name=$('title').value
+ const changed=()=>start!==revision||source!==doc||frame!==activeFrame||name!==$('title').value||draft.length>0
+ if(source.width*source.height>SVG_RASTER_PIXELS)throw Error('size')
+ const png=await framePng(source,count)
+ if(changed())return null
+ if(!png||png.size>SVG_PNG_BYTES)throw Error('size')
+ const href=await new Promise((resolve,reject)=>{
+  const reader=new FileReader()
+  reader.onload=()=>resolve(reader.result)
+  reader.onerror=()=>reject(reader.error)
+  reader.readAsDataURL(png)
+ })
+ return changed()?null:makeSvg(source,{count,href})
+}
+$('svgOut').onclick=async()=>{
  if(draft.length)return notice('경로를 먼저 완성하세요.')
- try{download(new Blob([makeSvg(doc)],{type:'image/svg+xml'}),'.svg')}
- catch{notice('이미지·도형 연산·마스크·그라디언트·그림자·블러가 있으면 PNG로 저장하세요.')}
+ const save=text=>download(new Blob([text],{type:'image/svg+xml'}),'.svg')
+ const count=doc.layers.findLastIndex(l=>!l.hidden&&svgUnsupported(l))+1
+ if(!count){
+  try{return save(makeSvg(doc))}
+  catch{return notice('SVG를 저장할 수 없습니다. PNG로 저장하세요.')}
+ }
+ if(!confirm('SVG로 표현할 수 없는 효과가 있습니다. 해당 레이어와 그 아래를 PNG 이미지 한 장으로 합쳐 저장할까요? 위쪽 레이어는 벡터로 유지됩니다.'))return
+ $('svgOut').disabled=true
+ try{
+  const text=await flattenedSvg(count)
+  if(text===null)notice('SVG를 만드는 중 문서가 바뀌었습니다. 다시 저장하세요.')
+  else save(text)
+ }catch{notice('SVG를 저장할 수 없습니다. PNG로 저장하세요.')}
+ finally{$('svgOut').disabled=false}
 }

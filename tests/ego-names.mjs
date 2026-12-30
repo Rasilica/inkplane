@@ -1,0 +1,46 @@
+// Use an Ego task page p on the local QA build.
+if(!(await p.url()).includes('/inkplane/target/'))throw Error('local QA only')
+const namesResult=await p.evaluate(()=>{
+ const check=(ok,msg)=>{if(!ok)throw Error(msg)}
+ const key=(el,key,options={})=>el.dispatchEvent(new KeyboardEvent('keydown',{bubbles:true,cancelable:true,key,...options}))
+ const text={...newLayer('text',20,30,112,32),text:'Visible'}
+ const rect=newLayer('rect',10,10,150,70)
+ check(apply({open:{...blank(),layers:[rect,text]}},1),'fixture')
+ const input=$('layerName'),label=()=>layerList.firstElementChild.querySelector('span')
+ check(input&&input.getClientRects().length,'layer name input')
+ check(label().textContent==='Visible','unnamed fallback')
+ const change=value=>{input.value=value;input.dispatchEvent(new Event('change',{bubbles:true}))}
+ key(document.body,'F2')
+ check(document.activeElement===input,'F2')
+ input.value='temporary'
+ key(input,'Enter',{isComposing:true})
+ check(document.activeElement===input&&!pick().name,'IME')
+ key(input,'Escape')
+ check(!input.value&&!pick().name&&$('undo').disabled,'escape cancel')
+ const name='음량 <b>FM</b> 🎛'
+ change('  '+name+'  ')
+ check(pick().name===name&&pick().text==='Visible','keep separate')
+ check(label().textContent===name&&!label().children.length,'safe layer label')
+ change('a'.repeat(81))
+ check(pick().name===name&&input.value===name,'long names refused')
+ change('')
+ check(!Object.hasOwn(pick(),'name')&&label().textContent==='Visible','clear')
+ undo()
+ check(doc.layers[1].name===name,'undo clear')
+ undo()
+ check(!doc.layers[1].name&&doc.layers[1].text==='Visible','undo rename')
+ redo()
+ check(doc.layers[1].name===name,'redo')
+ choose([0,1])
+ check(!input.getClientRects().length||input.disabled,'multi control')
+ key(document.body,'F2')
+ check(document.activeElement!==input,'multi F2')
+ choose(-1)
+ check(!input.getClientRects().length||input.disabled,'empty control')
+ check(apply({open:{...blank(),layers:[{...rect,group:2},{...text,group:2,name}]}},[1]),'group')
+ change('Label')
+ check(pick().group===2&&pick().name==='Label'&&!doc.layers[0].name,'single member')
+ check(apply({open:blank()},-1),'reset')
+ return 'F2, composition, Escape, literal labels, clear, history, group member'
+})
+console.log(namesResult)

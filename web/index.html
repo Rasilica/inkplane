@@ -10,7 +10,7 @@
  <div class="row history"><button id="undo" title="실행 취소 (⌘Z)" data-icon="undo"></button><button id="redo" title="다시 실행 (⇧⌘Z)" data-icon="redo"></button></div>
  <div class="title"><input id="title" aria-label="문서 이름" maxlength="60" value="Orbit Studies"><span id="dirty" hidden>•</span></div>
  <div class="row files"><button id="new" data-icon="plus" title="새 문서"><span>새 문서</span></button><button id="open" data-icon="folder" title="열기"><span>열기</span></button><button id="save" data-icon="save" title="프로젝트 저장 (⌘S)"><span>저장</span></button><button id="export" data-icon="export" title="PNG 내보내기"><span>PNG 내보내기</span></button></div>
- <input hidden type="file" id="file" accept=".json,.inkplane">
+ <input hidden type="file" id="file" accept=".json,.inkplane,.gz">
 </header>
 <main>
  <aside id="left">
@@ -20,10 +20,11 @@
    <button id="copyFrame" title="프레임 복제" data-icon="copy"></button>
    <button id="dropFrame" title="프레임 삭제" data-icon="trash"></button>
   </div>
-  <div class="heading">레이어 <small id="count"></small><button id="add" data-icon="plus" title="사각형 추가"></button></div>
+  <div class="heading">레이어 <small id="count"></small><button id="findLayers" data-icon="find" title="레이어 찾기 (⌘/Ctrl+F)" aria-keyshortcuts="Meta+F Control+F"></button><button id="add" data-icon="plus" title="사각형 추가"></button></div>
   <button id="frame" data-icon="frame">아트보드</button>
   <div id="layers"></div>
   <div class="row boards"><button id="versions" data-icon="clock">복구 기록</button><button id="play" data-icon="play"> 재생</button></div>
+  <button id="gzip" hidden>압축 저장 (.gz)</button>
   <button id="confirmed" hidden>다운로드 완료 확인</button>
   <small id="autosave" role="status"></small>
   <div class="row boards"><button id="svgIn">SVG 열기</button><button id="svgOut">SVG 저장</button></div>
@@ -34,6 +35,7 @@
  </aside>
  <section id="stage" aria-label="작업 영역">
   <canvas id="canvas" tabindex="0" aria-label="편집 캔버스"></canvas>
+  <span id="samplePreview" hidden aria-hidden="true"></span>
   <div class="row zoom"><button id="minus" data-icon="minus" title="축소"></button><button id="fit" title="화면에 맞추기 (0)">100%</button><button id="plus" data-icon="plus" title="확대"></button></div>
   <button id="showLayers" class="mobile" data-icon="layers" title="레이어"></button>
   <button id="showProps" class="mobile" data-icon="props" title="속성"></button>
@@ -51,8 +53,16 @@
  </section>
  <aside id="right">
   <div class="heading">디자인 <small id="kind" aria-live="polite"></small></div>
-  <section hidden id="combine"><h2>도형 연산</h2><div class="row"><button id="union">합치기</button><button id="subtract">빼기</button><button id="intersect">교차</button></div></section>
-  <section hidden id="vector"><button id="nodes" aria-pressed="false">점과 핸들 편집</button></section>
+  <section hidden id="nameRow"><label>레이어 이름<input id="layerName" type="text" autocomplete="off" spellcheck="false"></label></section>
+  <button type="button" hidden id="selectGroup" data-icon="layers">그룹으로 돌아가기</button>
+  <section hidden id="combine"><h2>도형 연산</h2><div class="grid"><button id="xor">겹침 제외</button><button id="union">합치기</button><button id="subtract">빼기</button><button id="intersect">교차</button></div></section>
+  <section hidden id="recombine"><label>도형 연산<select id="booleanOp"><option value="union">합치기</option><option value="subtract">빼기</option><option value="intersect">교차</option><option value="xor">겹침 제외</option></select></label></section>
+  <section hidden id="vector"><button id="nodes" aria-pressed="false">점과 핸들 편집</button>
+   <label>기준점<select id="anchorIndex"></select></label>
+   <div class="grid"><label>X<input id="nodeX" type="number" step="any"></label><label>Y<input id="nodeY" type="number" step="any"></label><label>ΔX<input id="nodeDX" type="number" step="any"></label><label>ΔY<input id="nodeDY" type="number" step="any"></label></div>
+   <button id="splitEdge">다음 직선에 점 추가</button>
+   <div class="row"><button id="smoothNode">부드럽게</button><button id="removeNode">점 삭제</button></div>
+  </section>
   <section hidden id="crop">
    <h2>이미지 크롭</h2>
    <label>확대율 (%)<input id="cropZoom" type="number" min="100" max="500"></label>
@@ -69,7 +79,7 @@
    <select id="alignText" aria-label="글자 정렬"><option value="">왼쪽</option><option value="center">가운데</option><option value="right">오른쪽</option></select>
    <label>크기<input type="number" id="fontSize"></label><label>자간<input type="number" id="tracking"></label>
    <label>행간 %<input type="number" id="leading"></label></div>
-   <button id="bold">굵게</button>
+   <div class="row" id="typeActions"><button id="bold">굵게</button><button id="wrapText">폭에 맞춰 줄바꿈</button></div>
   </section>
   <section>
    <h2 id="geo">크기</h2>
@@ -80,33 +90,73 @@
     <label>H<input id="h" min="1" type="number" aria-label="높이"></label>
    </div>
    <div id="align" class="row"><button data-align="left" data-icon="left" title="왼쪽 정렬"></button><button data-align="center" data-icon="center" title="가로 가운데"></button><button data-align="right" data-icon="right" title="오른쪽 정렬"></button><button data-align="middle" data-icon="middle" title="세로 가운데"></button></div>
+   <div id="styleRow" class="row" hidden><button type="button" id="copyStyle" title="스타일 복사 (⌘/Ctrl+Alt+C)" aria-keyshortcuts="Meta+Alt+C Control+Alt+C" disabled>스타일 복사</button><button type="button" id="pasteStyle" title="스타일 붙여넣기 (⌘/Ctrl+Alt+V)" aria-label="스타일 붙여넣기" aria-keyshortcuts="Meta+Alt+V Control+Alt+V" disabled>붙여넣기</button></div>
   </section>
   <section>
    <h2 id="fill">배경색</h2>
-   <label class="color"><input id="color" type="color" aria-label="색상"><input id="hex" maxlength="7" aria-label="색상 코드" spellcheck="false"></label>
+   <div class="row colorRow"><label class="color"><input id="color" type="color" aria-label="색상"><input id="hex" maxlength="7" aria-label="색상 코드" spellcheck="false"></label><button id="sampleColor" type="button" data-icon="pipette" title="캔버스에서 색상 추출 (I)" aria-keyshortcuts="I" aria-pressed="false"></button></div>
    <div id="palette"></div>
    <label id="line">선 두께<input id="stroke" type="number" min="0" max="128" title="0으로 설정하면 도형을 채웁니다"></label>
   </section>
   <section hidden id="effects"><h2>변형과 효과</h2>
    <div class="grid">
-    <label>각도<input type="number" id="rotation"></label><label>불투명 %<input type="number" id="opacity"></label>
+    <label for="rotation">각도<input type="number" id="rotation"></label><label for="opacity">불투명 %<input type="number" id="opacity"></label>
     <button id="flipX">좌우 반전</button><button id="flipY">상하 반전</button>
-    <label>그림자<input type="number" id="shadow"></label><label>블러<input type="number" id="blur"></label>
-    <select id="mask" aria-label="마스크"><option value="">마스크 없음</option><option value="ellipse">타원</option><option value="diamond">마름모</option></select>
+    <label for="shadow">그림자<input type="number" id="shadow" min="0" max="64"></label><label for="blur">블러<input type="number" id="blur" min="0" max="64"></label>
+    <select id="mask" aria-label="마스크"><option value="">마스크 없음</option><option value="ellipse">타원</option><option value="diamond">마름모</option><option value="hexagon">육각형</option></select>
+    <label id="radiusRow" for="radius">모서리 반경<input type="number" id="radius" min="0" max="8192" step="1"></label>
    </div>
-   <div id="gradientRow" class="row"><button id="gradientOn">그라디언트</button><input id="gradient" type="color" aria-label="끝 색상"></div>
+   <div id="glassRow"><label for="glassPreset">유리<select id="glassPreset" aria-controls="glassFields"><option value="off">끔</option><option value="clear">투명</option><option value="frost">반투명</option><option value="smoke">스모크</option><option value="liquid">리퀴드</option><option value="crystal">크리스털</option><option value="loupe">선명한 확대경</option><option value="lens">확대경</option><option value="vibrant">선명하게</option><option value="custom" disabled>사용자 지정</option></select></label>
+   <label><input id="glassGPU" type="checkbox" style="width:auto">GPU 미리보기 · 흐림 0</label>
+   <div id="glassFields" class="grid">
+    <label for="glassBlur">배경 흐림<input type="number" id="glassBlur" min="0" max="64" step="1"></label><label for="glassTint">색 농도 %<input type="number" id="glassTint" min="0" max="100" step="1"></label>
+    <label for="glassRefraction">굴절<input type="number" id="glassRefraction" min="0" max="100" step="1"></label><label for="glassHighlight">빛 반사<input type="number" id="glassHighlight" min="0" max="100" step="1"></label>
+    <label for="glassLightAngle">빛 방향 °<input type="number" id="glassLightAngle" min="0" max="359" step="1"></label><label for="glassDispersion">색 분산 %<input type="number" id="glassDispersion" min="0" max="100" step="1"></label>
+    <label for="glassMagnification">확대율 %<input type="number" id="glassMagnification" min="100" max="300" step="1"></label><label for="glassSaturation">채도 %<input type="number" id="glassSaturation" min="0" max="200" step="1"></label>
+   </div></div>
+   <div id="borderRow"><div class="row"><button type="button" id="borderOn" aria-pressed="false" aria-controls="borderFields">테두리</button><input id="borderColor" type="color" aria-label="테두리 색"></div>
+   <div id="borderFields" class="grid" hidden>
+    <label for="borderWidth">테두리 폭<input type="number" id="borderWidth" min="1" max="128" step="1"></label><label for="borderOpacity">불투명 %<input type="number" id="borderOpacity" min="1" max="100" step="1"></label>
+    <label for="borderAlign">위치<select id="borderAlign"><option value="inside">안쪽</option><option value="center">가운데</option><option value="outside">바깥</option></select></label>
+   </div></div>
+   <div id="innerRow"><div class="row"><button type="button" id="innerOn" aria-pressed="false" aria-controls="innerFields">안쪽 그림자</button><input id="innerColor" type="color" aria-label="안쪽 그림자 색"></div>
+   <div id="innerFields" class="grid" role="group" aria-labelledby="innerOn" hidden>
+    <label for="innerX">X<input type="number" id="innerX" min="-128" max="128" step="1"></label><label for="innerY">Y<input type="number" id="innerY" min="-128" max="128" step="1"></label>
+    <label for="innerBlur">흐림<input type="number" id="innerBlur" min="0" max="64" step="1"></label><label for="innerSpread">두께<input type="number" id="innerSpread" min="0" max="64" step="1"></label>
+    <label for="innerOpacity">불투명 %<input type="number" id="innerOpacity" min="1" max="100" step="1"></label>
+   </div></div>
+   <div id="gradientRow"><div class="row"><button id="gradientOn">그라디언트</button><input id="gradient" type="color" aria-label="끝 색상"></div>
+   <div id="gradientFields" hidden><div id="gradientPreview" aria-hidden="true"></div>
+    <label for="gradientKind">종류<select id="gradientKind"><option value="legacy">대각선</option><option value="linear">선형</option><option value="radial">방사형</option><option value="angular">각도형</option></select></label>
+    <button type="button" id="gradientHandles" hidden aria-pressed="false" title="캔버스에서 편집 (G)">캔버스에서 편집</button>
+    <div class="grid">
+     <label for="gradientAngle">각도<input type="number" id="gradientAngle" min="0" max="359" step="1"></label><label for="gradientX">중심 X %<input type="number" id="gradientX" min="0" max="100" step="1"></label>
+     <label for="gradientY">중심 Y %<input type="number" id="gradientY" min="0" max="100" step="1"></label><label for="gradientSize">크기 %<input type="number" id="gradientSize" min="1" max="200" step="1"></label>
+    </div>
+    <div class="grid" id="gradientAlpha">
+     <label for="startOpacity">시작 불투명 %<input type="number" id="startOpacity" min="0" max="100" step="1" required></label><label for="endOpacity">끝 불투명 %<input type="number" id="endOpacity" min="0" max="100" step="1" required></label>
+    </div>
+    <div id="stopHeads" aria-hidden="true" hidden><span>위치 %</span><span>알파 %</span></div>
+    <div id="gradientStops"></div><button type="button" id="addStop">중간점 추가</button>
+   </div></div>
+   <label id="blendRow" for="blend">혼합<select id="blend"><option value="">보통</option><option value="multiply">곱하기</option><option value="screen">스크린</option><option value="overlay">오버레이</option><option value="darken">어둡게 하기</option><option value="lighten">밝게 하기</option><option value="color-dodge">색상 닷지</option><option value="color-burn">색상 번</option><option value="hard-light">하드 라이트</option><option value="soft-light">소프트 라이트</option><option value="difference">차이</option><option value="exclusion">제외</option><option value="hue">색조</option><option value="saturation">채도</option><option value="color">색상 혼합</option><option value="luminosity">광도</option></select></label>
   </section>
   <section id="order"><h2>레이어 순서</h2>
    <div class="row"><button id="down" data-icon="down">뒤로</button><button id="up" data-icon="up">앞으로</button></div>
    <div class="row"><button id="duplicate" data-icon="copy">복제</button><button id="delete" data-icon="trash">삭제</button></div>
-   <div class="row"><button hidden id="group" data-icon="layers" title="그룹화 (⌘G)">그룹화</button><button hidden id="ungroup" data-icon="layers" title="그룹 해제 (⇧⌘G)">그룹 해제</button></div>
+   <div class="row"><button hidden id="group" data-icon="layers" title="그룹화 (⌘G)">그룹화</button><button type="button" hidden id="editMember">레이어 편집</button><button hidden id="ungroup" data-icon="layers" title="그룹 해제 (⇧⌘G)">그룹 해제</button></div>
   </section>
+  <section id="pins" hidden><h2>프레임 크기 변경 시</h2><label>가로<select id="pinX"><option value="start">왼쪽</option><option value="center">가운데</option><option value="end">오른쪽</option><option value="stretch">양쪽 고정</option></select></label><label>세로<select id="pinY"><option value="start">위쪽</option><option value="center">가운데</option><option value="end">아래쪽</option><option value="stretch">양쪽 고정</option></select></label></section>
   <section id="flow">
    <h2>자동 배치</h2>
    <select aria-label="배치 방향" id="axis"><option value="">자유 배치</option><option value="row">가로 →</option><option value="column">세로 ↓</option></select>
    <div id="nested"><label>그룹 안쪽<select id="inner"><option value="row">가로 →</option><option value="column">세로 ↓</option></select></label>
+   <label>그룹 내 정렬<select id="innerAlign"><option value="start">시작</option><option value="center">가운데</option><option value="end">끝</option></select></label>
+   <label>주축 정렬<select id="justify"><option value="start">시작</option><option value="center">가운데</option><option value="end">끝</option></select></label>
    <label>교차 정렬<select id="cross"><option value="start">시작</option><option value="center">가운데</option><option value="end">끝</option></select></label>
-   <label><input id="spread" type="checkbox" style="width:auto">남는 공간 균등 분배</label></div>
+   <div class="grid"><label>그룹 간격<input id="innerGap" type="number" min="0" max="4096"></label><label>줄 간격<input id="lineGap" type="number" min="0" max="4096"></label></div>
+   <label><input id="spread" type="checkbox" style="width:auto">남는 공간 균등 분배</label>
+   <label><input id="flowWrap" type="checkbox" style="width:auto">공간이 부족하면 줄바꿈</label></div>
    <label id="fitSize"><input type="checkbox" id="hug" style="width:auto">내용에 맞춰 크기 조절</label>
    <div class="grid" id="spacing"><label>간격<input id="gap" type="number" min="0" max="4096"></label><label>여백<input id="padding" type="number" min="0" max="4096"></label></div>
   </section>
@@ -116,13 +166,17 @@
   <section id="links">
    <h2>재사용</h2>
    <select aria-label="연결 종류" id="linkMode"><option value="component">컴포넌트</option><option value="color">색상 토큰</option><option value="style">공유 스타일</option></select>
-   <label>이름<input id="linkName" maxlength="40" list="existing" placeholder="예: 강조"></label><datalist id="existing"></datalist>
+   <label id="variantRow" hidden>변형 전환<select id="switchVariant"></select></label>
+   <label>이름<input id="linkName" maxlength="40" list="existing" placeholder="예: 버튼 / 기본"></label><datalist id="existing"></datalist>
    <div class="row"><button id="connect">연결</button><button id="detach">분리</button></div>
    <details><summary>공유 라이브러리</summary>
     <label>변형<input id="variant" maxlength="32" placeholder="예: Hover"></label>
+    <label hidden id="colorSourceRow">색상 참조<select id="colorSource"></select></label>
     <button id="capture">이름으로 등록·갱신</button>
     <select id="assetList" aria-label="라이브러리 항목"></select>
     <div class="row"><button id="useEntry" disabled>적용</button><button id="saveLibrary" disabled>목록 저장</button></div>
+    <div id="themeRow" hidden><label>테마<select id="themeMode"></select></label>
+     <button id="applyTheme">현재 프레임에 테마 적용</button></div>
     <label>목록 열기<input id="readLibrary" type="file" accept=".json"></label>
    </details>
   </section>
@@ -131,12 +185,15 @@
 </main>
 <dialog id="versionsDialog" aria-label="복구 기록"><form method="dialog"><button>닫기</button></form>
  <h2>자동 저장 기록</h2><p>이 브라우저에서 최근 편집한 버전 5개입니다. 사진 원본도 포함합니다.</p>
+ <label><input type="checkbox" id="compareBackup">복구하지 않고 현재 문서와 비교</label>
+ <output id="backupDiff" aria-live="polite"></output>
  <div id="historyList"></div><button id="erase">기록 모두 지우기</button>
 </dialog>
 <dialog id="player" aria-label="프로토타입">
- <div id="screen"></div>
- <div class="row"><button id="prev">← 이전</button><span id="pageNo"></span><button id="next">다음 →</button>
+ <div id="screen" tabindex="-1"></div>
+ <div class="row"><button id="back">↩ 뒤로</button><button id="prev">← 이전</button><span id="pageNo"></span><button id="next">다음 →</button>
  <select id="transition" aria-label="전환 효과"><option value="fade">페이드</option><option value="slide">슬라이드</option><option value="none">즉시</option></select>
+ <select id="autoplay" aria-label="자동 넘김"><option value="0">자동 넘김 끔</option><option value="1">1초</option><option value="3">3초</option><option value="5">5초</option></select>
  <button id="stop">닫기</button></div>
 </dialog>
 <dialog id="library" aria-labelledby="libraryTitle"><form method="dialog"><button>닫기</button></form>
@@ -144,6 +201,9 @@
 <button id="watch" hidden>보기 전용 · 협업 설정</button>
 <dialog id="room" aria-labelledby="roomTitle"><form method="dialog"><button>닫기</button></form>
 <h2 id="roomTitle">실시간 협업</h2>
+<section id="sessionHistory" hidden><h3>최근 변경 · 최대 32건</h3>
+<p>항목을 누르면 첫 번째 레이어가 선택됩니다. 연결을 종료하면 목록이 사라집니다.</p>
+<button id="revertMine" disabled>내 마지막 단일 레이어 수정 되돌리기</button><ol id="sessionLog"></ol></section>
 <div id="connectForm">
 <p>신뢰하는 두 사람만 같은 네트워크에서 사용하세요. 코드에 네트워크 정보가 포함됩니다. 사진 없는 단일 프레임만 지원합니다.</p>
 <p>한 명이 초대 코드를 만들고 상대에게 전달하세요. 상대가 코드를 적용한 뒤 돌려준 응답 코드를 여기에 적용하세요.</p>
@@ -153,30 +213,45 @@
 <button id="acceptSignal">코드 적용</button></div>
 <div class="row"><button id="handoff" disabled>편집권 넘기기</button><button id="leave">연결 종료</button></div></dialog>
 <dialog id="pluginBox" aria-labelledby="pluginTitle"><form method="dialog"><button>닫기</button></form>
-<h2 id="pluginTitle">로컬 플러그인 마켓</h2><p>사진이 아닌 레이어 하나를 선택해 효과를 적용하세요.</p>
+<h2 id="pluginTitle">로컬 플러그인 마켓</h2><p>사진을 제외한 레이어를 선택하세요. 여러 개에 적용하려면 먼저 연결을 해제하세요.</p>
 <input id="searchPlugins" type="search" aria-label="효과 검색" placeholder="효과 검색">
 <div class="row"><select id="catalog" aria-label="플러그인 목록"></select><button id="installPreset">추가</button></div>
 <div id="presetPreview"><span></span><output id="presetInfo"></output></div>
 <label>JSON · WASM 가져오기<input type="file" id="extension" accept=".json,.wasm"></label><p role="alert" id="pluginError"></p>
 <h3>설치한 플러그인</h3><select id="installed" aria-label="플러그인"></select>
 <div class="row"><button id="runPlugin">적용</button><button id="sharePlugin">JSON 저장</button><button id="removePlugin">제거</button></div></dialog>
+<dialog id="findDialog" aria-labelledby="findTitle">
+ <form method="dialog"><button title="닫기" data-icon="close"></button></form>
+ <h2 id="findTitle">레이어 찾기</h2>
+ <input type="search" id="findQuery" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="findItems" aria-label="이름 또는 문구" placeholder="이름 또는 문구" autocomplete="off" spellcheck="false" maxlength="80">
+ <div id="findItems" role="listbox" aria-labelledby="findTitle"></div>
+ <div class="row"><small id="findState" role="status"></small><button id="findPrev">← 이전</button><button id="findNext">다음 →</button></div>
+</dialog>
 <dialog id="keys"><form method="dialog"><button title="닫기" data-icon="close"></button></form>
-<h2>단축키</h2><kbd>? · V H P R O T</kbd><pre>V          선택
+<h2>단축키</h2><kbd>? · V H P R O T G I</kbd><pre>V          선택
 Shift+클릭 선택 추가 / 해제
+⌘/Ctrl+클릭 그룹 안의 레이어 선택
+Enter      그룹 안의 맨 위 레이어 편집
 빈 곳 끌기 영역 안의 레이어 선택
 ⌘ A        보이는 레이어 전체 선택
-Esc        선택 해제
+Esc        그룹으로 돌아가기 / 선택 해제
+F2         레이어 이름 바꾸기
+⌘/Ctrl+F   레이어 찾기
 H / Space  화면 이동
 P          펜 · 끌어서 곡선 만들기
 Enter      열린 경로 완성
 Shift+Enter 텍스트 줄바꿈
 R / O / T  사각형 / 타원 / 텍스트
+G          캔버스에서 그라디언트 편집
+I          캔버스에서 색상 추출
 Alt + 끌기 자동 정렬 끄기
 방향키     1px 이동 (Shift 10px)
 Delete     레이어 삭제
 ⌘ G        그룹화
 ⌘ ⇧ G      그룹 해제
 ⌘ D        복제
+⌘ Alt C    스타일 복사
+⌘ Alt V    스타일 붙여넣기
 ⌘ Z        실행 취소
 ⌘ ⇧ Z      다시 실행
 ⌘ S        프로젝트 저장

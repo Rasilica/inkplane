@@ -1,19 +1,17 @@
 const click=(id,fn)=>{$(id).onclick=fn}
 let pending=0
-function replaceDocument(data,name,images=new Map()){
+function replaceDocument(data,name,images=new Map(),source){
  if((draft.length||!$('dirty').hidden)&&!confirm('저장하지 않은 변경 사항을 버리고 문서를 바꿀까요?'))return
  flushBackup()
  drag=null
  const previous=pictures
- if(!apply({open:data},-1,images))return
+ // Tool and viewport are set before apply() syncs, so a replacement paints only once.
+ if(!apply({open:data},-1,images,source,()=>{draft=[];setTool('select',false);fit(false)}))return
  documentId=newDocumentId()
- draft=[]
  pending++
  for(const p of previous.values())p.bitmap.close()
  $('title').value=name
  $('layers').scrollTop=0
- setTool('select')
- fit()
  return true
 }
 function download(blob,extension){
@@ -53,20 +51,35 @@ function projectBytes(project=projectData()){
  }
  let bytes=encode(JSON.stringify(project))
  if(!bytes){
-  // Match Rust's serde defaults. Zero opacity is meaningful.
-  const defaults={hidden:false,bold:false,text:'',stroke:0,rotation:0,flipX:false,flipY:false,
-   opacity:null,mask:'',gradient:null,shadow:0,blur:0,font:'',tracking:0,leading:null,fontSize:null,alignText:''}
-  bytes=encode(JSON.stringify(project,(k,v)=>Object.hasOwn(defaults,k)&&defaults[k]===v?undefined:v))
+  // Rust already omits default style fields. Compact only layer defaults here.
+  const defaults={hidden:false,bold:false,text:'',stroke:0}
+  bytes=encode(JSON.stringify(project,function(k,v){
+   if(Object.hasOwn(defaults,k)&&defaults[k]===v&&Object.hasOwn(this,'kind')&&Object.hasOwn(this,'w'))return
+   return v
+  }))
  }
  if(!bytes)throw Error('size')
  if(reusable)encodedProjects.set(project,new WeakRef(bytes))
  return bytes
 }
-function save(){
+async function save(compress=false){
  if(draft.length)return notice('경로를 먼저 완성하세요. Enter로 끝내거나 첫 점을 클릭하세요.')
  let project
  try{project=projectBytes()}catch{return notice('프로젝트가 너무 큽니다. 프레임이나 레이어를 줄여주세요.')}
- download(new Blob([project],{type:'application/json'}),'.inkplane.json')
+ let blob=new Blob([project],{type:'application/json'})
+ if(compress){
+  const start=revision,frame=activeFrame,name=$('title').value
+  try{
+   blob=await new Response(blob.stream().pipeThrough(new CompressionStream('gzip'))).blob()
+   if(blob.size>maxProjectBytes)throw Error('size')
+  }catch{return notice('압축 저장에 실패했습니다. 일반 저장을 이용하세요.')}
+  if(start!==revision||activeFrame!==frame||name!==$('title').value||draft.length)return notice('압축 중 문서가 바뀌었습니다. 다시 저장하세요.')
+ }
+ download(blob,compress?'.inkplane.json.gz':'.inkplane.json')
+ // Finish a queued recovery write before the user can confirm this revision and leave.
+ const saved=revision
+ await flushBackup()
+ if(saved!==revision)return
  $('confirmed').hidden=$('dirty').hidden
  notice('다운로드 후 왼쪽에서 저장 완료를 확인하세요.')
 }
@@ -74,16 +87,27 @@ click('confirmed',()=>{
  $('dirty').hidden=true
  $('confirmed').hidden=true
 })
-function exportPng(){
- if(draft.length)return notice('경로를 먼저 완성하세요. Enter로 끝내거나 첫 점을 클릭하세요.')
- const out=document.createElement('canvas')
- out.width=doc.width
- out.height=doc.height
- render(out.getContext('2d'))
- out.toBlob(blob=>{
-  if(blob)download(blob,'.png')
-  else notice('PNG를 만들 수 없습니다. 크기를 줄여보세요.')
+function framePng(frame,before=null){
+ return new Promise(resolve=>{
+  const out=document.createElement('canvas')
+  try{
+   out.width=frame.width
+   out.height=frame.height
+   render(out.getContext('2d',{willReadFrequently:true}),null,frame,null,before)
+   out.toBlob(resolve,'image/png')
+  }finally{
+   // toBlob snapshots synchronously. Release the drawing surface during encoding.
+   out.width=0
+  }
  })
+}
+async function exportPng(){
+ if(draft.length)return notice('경로를 먼저 완성하세요. Enter로 끝내거나 첫 점을 클릭하세요.')
+ try{
+  const blob=await framePng(doc)
+  if(!blob)throw Error('png')
+  download(blob,'.png')
+ }catch{notice('PNG를 만들 수 없습니다. 크기를 줄여보세요.')}
 }
 async function decodePicture(data,images){
  if(typeof data!=='string'||!/^data:image\/(png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/)/.test(data))throw Error('format')
@@ -139,12 +163,31 @@ $('file').onchange=async e=>{
  e.target.value=''
  await readProject(file)
 }
+async function projectSource(file,recover){
+ if(recover||!/[.]gz$/i.test(file.name))return new Uint8Array(await file.arrayBuffer())
+ let total=0
+ const limit=new TransformStream({transform(chunk,controller){
+  total+=chunk.byteLength
+  if(total>maxProjectBytes)throw Error('size')
+  controller.enqueue(chunk)
+ }})
+ const stream=file.stream().pipeThrough(new DecompressionStream('gzip')).pipeThrough(limit)
+ return new Uint8Array(await new Response(stream).arrayBuffer())
+}
 async function readProject(file,recover=false,original){
  const token=++pending
  if(file.size>maxProjectBytes)return notice('50 MB 이하의 프로젝트를 선택하세요.')
  const images=new Map()
+ // Native Blob reads and decompression return a private buffer. A custom reader may lend one.
+ const owned=file instanceof Blob&&file.arrayBuffer===Blob.prototype.arrayBuffer
+ let bytes
  try{
-  const {assets={},...data}=JSON.parse(await file.text())
+  bytes=await projectSource(file,recover)
+  if(token!==pending)return
+  const parsed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))
+  const {assets={},...data}=parsed
+  // Reuse validated UTF-8 for asset-free documents. Strip any UTF-8 BOM.
+  const source=Object.hasOwn(parsed,'assets')?undefined:bytes.subarray(bytes[0]===239?3:0)
   const frames=data.version===2?data.frames:[data]
   if(!Array.isArray(frames)||!frames.length||frames.length>8||frames.some(f=>!Array.isArray(f?.layers)||f.layers.length>100000))return notice('올바른 Inkplane 문서가 아닙니다.')
   for(const frame of frames)for(const l of frame.layers){
@@ -154,7 +197,7 @@ async function readProject(file,recover=false,original){
    images.set(id,await decodePicture(assets[id],images))
    if(token!==pending)return
   }
-  if(token===pending&&replaceDocument(data,recover?file.name:file.name.replace(/(\.inkplane)?\.json$/i,''),images)&&recover){
+  if(token===pending&&replaceDocument(data,recover?file.name:file.name.replace(/(\.inkplane)?\.json(\.gz)?$/i,''),images,source)&&recover){
    if(original)documentId=original
    $('dirty').hidden=false
    $('versionsDialog').close()
@@ -164,6 +207,7 @@ async function readProject(file,recover=false,original){
   if(token===pending)notice('파일을 읽을 수 없습니다. 프로젝트를 확인하세요.')
  }finally{
   if(images!==pictures)for(const p of images.values())p.bitmap.close()
+  if(owned)bytes?.buffer.transfer?.(0)
  }
 }
 function undo(){if(!$('undo').disabled)apply('undo',-1)}
@@ -171,7 +215,9 @@ function redo(){if(!$('redo').disabled)apply('redo',-1)}
 click('new',()=>replaceDocument(blank(),'제목 없음'))
 click('example',()=>replaceDocument(example(),'Orbit Studies'))
 click('open',()=>$('file').click())
-click('save',save)
+click('save',()=>save())
+$('gzip').hidden=typeof CompressionStream!=='function'||typeof DecompressionStream!=='function'
+click('gzip',()=>save(true))
 click('export',exportPng)
 click('undo',undo)
 click('redo',redo)
@@ -203,6 +249,7 @@ click('add',()=>append(newLayer('rect',Math.round(doc.width/2)-80,Math.round(doc
 click('down',()=>reorder(-1))
 click('up',()=>reorder(1))
 click('delete',remove)
+$('sampleColor').onclick=toggleSampler
 click('duplicate',duplicate)
 for(const id of ['group','ungroup'])click(id,()=>{
  if(!$(id).hidden)apply({[id]:[...selection]})
@@ -256,6 +303,21 @@ $('text').onchange=e=>{
 document.querySelectorAll('input').forEach(input=>input.onkeydown=e=>{
  if(!e.isComposing && e.key==='Enter')input.blur()
 })
+$('findLayers').onclick=()=>{
+ if(!drag&&!draft.length&&(!live()||writer))openLayerFind()
+}
+$('layerName').onkeydown=e=>{
+ // Safari reports the Enter/Escape that ends IME composition only as keyCode 229.
+ if(e.isComposing||e.keyCode===229)return
+ if(e.key==='Escape'){e.preventDefault();e.target.value=pick()?.name||''}
+ if(e.key==='Escape'||e.key==='Enter')e.target.blur()
+}
+$('layerName').onchange=e=>{
+ const l=pick(),name=e.target.value.trim()
+ if(!l)return
+ if(name===(l.name||''))e.target.value=name
+ else patch({name:name||null})
+}
 window.addEventListener('keydown',e=>{
  if((live()&&!writer)||document.querySelector('dialog[open]')||e.isComposing)return
  const key=e.key.toLowerCase(),cmd=e.metaKey||e.ctrlKey
@@ -267,8 +329,34 @@ window.addEventListener('keydown',e=>{
  if(e.target.matches('input,textarea,select'))return
  if(tool==='path'&&!drag&&key==='enter'){e.preventDefault();finishPath(true);return}
  if(tool==='path'&&draft.length&&['backspace','delete'].includes(key)){e.preventDefault();draft.pop();paint();return}
- if(key==='escape'){drag=null;draft=[];setTool('select');choose(-1);return}
+ if(key==='escape'&&tool==='eyedropper'){e.preventDefault();drag=null;setTool('select');return}
+ if(key==='escape'&&rampActive()){drag=null;stopRamp();paint();return}
+ if(key==='escape'){
+  // A group member backs out one level: node editing first, then its whole group.
+  const member=!drag&&tool==='select'&&pick()?.group,index=single(),nodes=editing
+  drag=null;draft=[];setTool('select')
+  choose(member?(nodes?[index]:index):-1)
+  return
+ }
  if(drag)return
+ if(cmd&&key==='f'&&!e.shiftKey&&!e.altKey&&!draft.length){
+  e.preventDefault()
+  $('findLayers').click()
+  return
+ }
+ if(key==='f2'&&selection.size===1){
+  e.preventDefault()
+  if(innerWidth<=820)$('right').classList.add('shown')
+  $('layerName').focus()
+  $('layerName').select()
+  return
+ }
+ // e.code, because Option changes e.key on macOS.
+ if(cmd&&e.altKey&&!e.shiftKey&&(e.code==='KeyC'||e.code==='KeyV')){
+  e.preventDefault()
+  if(!e.repeat&&tool==='select')e.code==='KeyC'?copyStyle():pasteStyle()
+  return
+ }
  if(cmd){
   if(key==='a'){e.preventDefault();setTool('select');selectVisible(()=>true)}
   if(key==='z'){e.preventDefault();e.shiftKey?redo():undo()}
@@ -276,11 +364,16 @@ window.addEventListener('keydown',e=>{
   if(key==='d'){e.preventDefault();duplicate()}
   return
  }
+ if(key==='enter'&&!e.repeat&&tool==='select'&&(e.target===document.body||e.target===canvas)&&!$('editMember').hidden){
+  e.preventDefault();$('editMember').click();return
+ }
  if(key==='?'){e.preventDefault();$('keys').showModal();return}
  if(key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();space=true;setTool(tool)}
  const shortcut={p:'path',v:'select',h:'hand',r:'rect',o:'ellipse',t:'text'}[key]
  if(shortcut)setTool(shortcut)
+ if(key==='i'&&!e.repeat&&!e.altKey&&!e.shiftKey&&!draft.length)toggleSampler()
  if(key==='0')fit()
+ if(key==='g'&&!e.altKey&&!e.shiftKey&&!e.repeat&&!$('gradientFields').hidden&&!$('gradientHandles').hidden)toggleRamp()
  if(key==='delete'||key==='backspace'){e.preventDefault();remove()}
  const delta={arrowup:[0,-1],arrowdown:[0,1],arrowleft:[-1,0],arrowright:[1,0]}[key]
  if(delta&&selection.size){

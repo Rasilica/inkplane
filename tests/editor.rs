@@ -365,6 +365,52 @@ fn layout_reflows_and_restores() {
     assert!(send(&mut e, json!({"move":[[0],9,9]})));
 }
 #[test]
+fn layer_names_are_per_instance_and_checked_before_edits() {
+    let mut e = Editor::default();
+    let mut d = sheet();
+    let name = "음".repeat(79) + "🎛";
+    d["layers"][0]["name"] = json!(name);
+    d["layers"][0]["link"] = json!(["component", "Dial"]);
+    assert!(send(&mut e, json!({"open":d})));
+    assert!(send(&mut e, json!({"duplicate":[0]})));
+    let layers = |e: &Editor| serde_json::to_value(e.document()).unwrap()["layers"].clone();
+    let mut peer = layers(&e)[2].clone();
+    assert_eq!(peer["name"], name);
+    peer["name"] = json!("인스턴스 <2>");
+    peer["color"] = json!("#FFee22");
+    assert!(send(&mut e, json!({"set":[2,peer]})));
+    let before = layers(&e);
+    assert_eq!(before[0]["name"], name);
+    assert_eq!(before[0]["color"], "#FFee22");
+    assert_eq!(before[2]["name"], "인스턴스 <2>");
+    assert!(before[1].get("name").is_none());
+    for bad in [
+        json!(""),
+        json!("  "),
+        json!(" left"),
+        json!("right "),
+        json!("a\nb"),
+        json!("a\u{2028}b"),
+        json!("a\u{2029}b"),
+        json!("a\u{0001}b"),
+        json!(name.clone() + "a"),
+        json!([1]),
+        json!(1),
+    ] {
+        peer["name"] = bad.clone();
+        assert!(!send(&mut e, json!({"set":[2,peer]})), "{bad:?}");
+        d["layers"][0]["name"] = bad;
+        assert!(!send(&mut e, json!({"open":d})));
+        assert_eq!(layers(&e), before);
+    }
+    peer["name"] = Value::Null;
+    assert!(send(&mut e, json!({"set":[2,peer]})));
+    assert!(layers(&e)[2].get("name").is_none());
+    assert!(send(&mut e, json!("undo")));
+    assert_eq!(layers(&e), before);
+}
+
+#[test]
 fn links_sync_and_detach() {
     for mode in ["component", "color", "style"] {
         let mut e = Editor::default();
@@ -487,3 +533,264 @@ fn nested_responsive_layout() {
     assert!(send(&mut e, json!("undo")));
     assert_eq!(e.document(), &original);
 }
+
+#[test]
+fn glass_and_rounding_are_editable_bounded_and_reversible() {
+    let mut e = Editor::default();
+    let mut d = sheet();
+    d["layers"].as_array_mut().unwrap().truncate(1);
+    let mut layer = d["layers"][0].clone();
+    let glass = json!({"blur":8,"refraction":50,"highlight":65,"tint":20});
+    assert!(send(&mut e, json!({"open":d})));
+    let old = e.document().clone();
+    layer["style"] = json!({"radius":8192,"glass":glass});
+    assert!(send(&mut e, json!({"set":[0,layer]})));
+    let new = e.document().clone();
+    assert_eq!(e.hit(11., 21.), None);
+    assert_eq!(e.hit(60., 21.), Some(0));
+    let saved = serde_json::to_value(&new).unwrap();
+    assert_eq!(saved["layers"][0]["style"]["glass"], glass);
+    assert!(send(&mut e, json!("undo")));
+    assert_eq!(e.document(), &old);
+    assert!(send(&mut e, json!("redo")));
+    assert_eq!(e.document(), &new);
+    for (field, value) in [
+        ("blur", 65),
+        ("refraction", 101),
+        ("tint", -1),
+        ("highlight", 101),
+        ("other", 0),
+    ] {
+        let mut bad = layer.clone();
+        bad["style"]["glass"][field] = json!(value);
+        assert!(!send(&mut e, json!({"set":[0,bad]})));
+    }
+    for style in [
+        json!({"radius":8193}),
+        json!({"radius":-1}),
+        json!({"glass":{}}),
+        json!({"glass":glass,"blur":2}),
+    ] {
+        let mut bad = layer.clone();
+        bad["style"] = style;
+        assert!(!send(&mut e, json!({"set":[0,bad]})));
+    }
+    layer["stroke"] = json!(3);
+    assert!(!send(&mut e, json!({"set":[0,layer]})));
+    assert_eq!(e.document(), &new);
+    layer["style"] = json!({"radius":25,"rotation":90});
+    assert!(send(&mut e, json!({"set":[0,layer]})));
+    assert_eq!(e.hit(11., 21.), None);
+    assert_eq!(e.hit(60., 21.), Some(0));
+    assert_eq!(e.hit(60., 24.), None);
+    layer["style"] = json!({"rotation":15});
+    assert!(send(&mut e, json!({"set":[0,layer]})));
+    let serialized = serde_json::to_value(e.document()).unwrap();
+    for key in ["radius", "glass"] {
+        assert!(serialized["layers"][0]["style"].get(key).is_none())
+    }
+}
+
+#[test]
+fn material_sync_and_shape_restrictions() {
+    let mut e = Editor::default();
+    let mut d = sheet();
+    let effect = json!({"blur":0,"tint":0,"highlight":100,"refraction":100});
+    d["layers"][1]["kind"] = json!("rect");
+    for l in d["layers"].as_array_mut().unwrap() {
+        l["link"] = json!(["style", "panel"]);
+        l["style"] = json!({});
+    }
+    assert!(send(&mut e, json!({"open":d})));
+    let mut first = d["layers"][0].clone();
+    first["style"] = json!({"radius":18,"glass":effect});
+    assert!(send(&mut e, json!({"set":[0,first]})));
+    let saved = serde_json::to_value(e.document()).unwrap();
+    assert_eq!(saved["layers"][1]["style"]["glass"], effect);
+    assert_eq!(saved["layers"][1]["style"]["radius"], 18);
+    assert!(send(&mut e, json!({"open":saved})));
+    first["kind"] = json!("ellipse");
+    first.as_object_mut().unwrap().remove("link");
+    assert!(!send(&mut e, json!({"set":[0,first]})));
+    first["style"] = json!({"glass":effect});
+    assert!(send(&mut e, json!({"set":[0,first]})));
+    first["kind"] = json!("text");
+    first["text"] = json!("label");
+    assert!(!send(&mut e, json!({"set":[0,first]})));
+}
+
+#[test]
+fn prototype_jump_names_are_stable_and_validated() {
+    let mut p = inkplane::Project::default();
+    for (jump, expected) in [
+        ("next", Some(2)),
+        ("previous", Some(0)),
+        ("last", Some(2)),
+        ("frame1", Some(0)),
+        ("frame2", None),
+        ("frame3", Some(2)),
+        ("frame8", None),
+        ("first", Some(0)),
+        ("", None),
+    ] {
+        let mut d = sheet();
+        d["layers"][0]["jump"] = json!(jump);
+        let book = json!({"version":2,"active":1,"frames":[sheet(),d,sheet()]});
+        p.apply(&json!({"load":book}).to_string()).unwrap();
+        assert_eq!(p.destination(1, 11., 21.), expected);
+        let saved = serde_json::to_value(p.snapshot()).unwrap();
+        assert_eq!(
+            saved["frames"][1]["layers"][0]["jump"]
+                .as_str()
+                .unwrap_or(""),
+            jump
+        );
+        d["layers"][0]["jump"] = json!(if jump.is_empty() {
+            "frame9"
+        } else {
+            "elsewhere"
+        });
+        assert!(p.apply(&json!({"open":d}).to_string()).is_err());
+        assert_eq!(serde_json::to_value(p.snapshot()).unwrap(), saved);
+    }
+}
+
+fn rainbow() -> Value {
+    json!({"kind":"linear","angle":0,"end":"#0000ff","stops":[{"at":50,"color":"#ffffff"}]})
+}
+
+#[test]
+fn multi_stop_fills_and_blends_roundtrip_sync_and_undo() {
+    let mut e = Editor::default();
+    let mut d = sheet();
+    for l in d["layers"].as_array_mut().unwrap() {
+        l["link"] = json!(["style", "sun"]);
+        l["style"] = json!({"gradient":"#FFEE33"});
+    }
+    assert!(send(&mut e, json!({"open":d})));
+    let old = e.document().clone();
+    let mut layer = d["layers"][0].clone();
+    let mut max = rainbow();
+    max["stops"] = json!([1, 5, 20, 60, 98, 99].map(|at| json!({"at":at,"color":"#aAbbCC"})));
+    for g in [
+        rainbow(),
+        max,
+        json!({"kind":"radial","x":100,"y":0,"size":200,"end":"#444444","stops":[]}),
+        json!({"kind":"angular","angle":359,"x":0,"y":99,"end":"#abcdef","stops":[]}),
+    ] {
+        for b in [
+            "multiply",
+            "screen",
+            "overlay",
+            "darken",
+            "lighten",
+            "color-dodge",
+            "color-burn",
+            "hard-light",
+            "soft-light",
+            "difference",
+            "exclusion",
+            "hue",
+            "saturation",
+            "color",
+            "luminosity",
+        ] {
+            layer["style"] = json!({"gradient":g,"blend":b});
+            assert!(send(&mut e, json!({"set":[0,layer]})), "{g} {b}");
+            let value = serde_json::to_value(e.document()).unwrap();
+            for l in value["layers"].as_array().unwrap() {
+                assert_eq!(l["style"]["gradient"], g);
+                assert_eq!(l["style"]["blend"], b);
+            }
+            assert!(send(&mut e, json!("undo")));
+            assert_eq!(e.document(), &old);
+            assert!(send(&mut e, json!("redo")));
+            assert_eq!(serde_json::to_value(e.document()).unwrap(), value);
+            assert!(send(&mut e, json!("undo")));
+        }
+    }
+    let initial = serde_json::to_value(e.document()).unwrap();
+    assert_eq!(initial["layers"][1]["style"]["gradient"], "#FFEE33");
+    assert!(initial["layers"][1]["style"].get("blend").is_none());
+}
+
+#[test]
+fn malformed_fills_never_replace_or_partially_change_a_layer() {
+    let mut e = Editor::default();
+    let d = sheet();
+    assert!(send(&mut e, json!({"open":d})));
+    let saved = e.document().clone();
+    let mut layer = d["layers"][0].clone();
+    for gradient in [
+        json!({}),
+        json!(["linear", 0, "#abcdef", []]),
+        json!({"kind":"linear","angle":15,"x":null,"end":"#ff0077","stops":[]}),
+        json!({"kind":"radial","x":5,"y":0,"size":10,"angle":null,"end":"#ff0077","stops":[]}),
+        json!({"kind":"linear","end":"#00ff00","stops":[]}),
+        json!({"kind":"radial","x":101,"y":50,"size":40,"end":"#ff0000","stops":[]}),
+        json!({"kind":"radial","x":0,"y":50,"size":0,"end":"#00ff00","stops":[]}),
+        json!({"kind":"angular","x":0,"y":50,"angle":360,"end":"#00ff00","stops":[]}),
+        json!({"kind":"angular","x":0,"y":50,"angle":10,"size":3,"end":"#00ff00","stops":[]}),
+    ] {
+        layer["style"] = json!({"gradient":gradient});
+        assert!(!send(&mut e, json!({"set":[0,layer]})), "{gradient}");
+    }
+    for (key, bad) in [
+        ("angle", json!(360)),
+        ("angle", json!(-1)),
+        ("x", json!(3)),
+        ("kind", json!("texture")),
+        ("end", json!("url(x)")),
+        ("stops", json!([{"at":25,"color":"red"}])),
+        ("stops", json!([[50, "#abcdef"]])),
+        ("stops", json!([{"at":50.5,"color":"#abcdef"}])),
+        ("stops", json!([{"at":50,"color":"#ffffff","extra":0}])),
+    ] {
+        let mut g = rainbow();
+        g[key] = bad;
+        layer["style"] = json!({"gradient":g});
+        assert!(!send(&mut e, json!({"set":[0,layer]})), "{g}");
+    }
+    for ats in [
+        vec![0],
+        vec![100],
+        vec![50, 50],
+        vec![60, 40],
+        vec![1, 2, 3, 4, 5, 6, 7],
+    ] {
+        let mut g = rainbow();
+        g["stops"] = Value::Array(
+            ats.into_iter()
+                .map(|at| json!({"at":at,"color":"#eeeeee"}))
+                .collect(),
+        );
+        layer["style"] = json!({"gradient":g});
+        assert!(!send(&mut e, json!({"set":[0,layer]})), "{g}");
+    }
+    for blend in [
+        json!(""),
+        json!("source-in"),
+        json!("unknown"),
+        json!(42),
+        json!({"multiply":null}),
+    ] {
+        layer["style"] = json!({"blend":blend});
+        assert!(!send(&mut e, json!({"set":[0,layer]})), "{blend}");
+    }
+    layer["style"] = json!({"gradient":rainbow()});
+    let raw = json!({"set":[0,layer]}).to_string();
+    for (field, duplicate) in [
+        (r#""angle":0"#, r#""angle":0,"angle":0"#),
+        (r#""at":50"#, r#""at":50,"at":50"#),
+    ] {
+        assert!(raw.contains(field));
+        assert!(e.apply(&raw.replace(field, duplicate)).is_err());
+    }
+    layer["kind"] = json!("image");
+    layer["image"] = json!({"id":1,"zoom":100,"fx":50,"fy":50});
+    assert!(!send(&mut e, json!({"set":[0,layer]})));
+    assert_eq!(e.document(), &saved);
+}
+
+#[path = "editor/paint.rs"]
+mod paint;

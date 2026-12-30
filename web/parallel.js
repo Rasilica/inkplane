@@ -1,7 +1,9 @@
 // Initial IDs are negative. New layers sort by logical time, then author.
 let shared,offline
-const layerFields=['x','y','w','h','color','stroke','hidden','text','bold','jump','points','open','boolean']
-const styleDefaults={rotation:0,flipX:false,flipY:false,opacity:null,mask:'',gradient:null,shadow:0,blur:0,font:'',tracking:0,leading:null,fontSize:null,alignText:''}
+const layerFields=['x','y','w','h','color','stroke','hidden','text','bold','jump','points','open','boolean','name']
+const styleDefaults={pinX:"start",pinY:"start",rotation:0,flipX:false,flipY:false,opacity:null,mask:'',gradient:null,shadow:0,blur:0,font:'',tracking:0,leading:null,fontSize:null,alignText:'',radius:0,glass:null,border:null,innerShadow:null,blend:null}
+// Rust omits default paint fields; compare absent keys as their defaults.
+const styleValue=(style,key)=>style?.[key]??styleDefaults[key]
 // Only merge when both tabs retained the same layer order and invitation history.
 function mergeOffline(frame,resume,received){
  if(!offline||offline.host||!resume||offline.token!==resume||!fixedFrame(doc)||
@@ -18,10 +20,11 @@ function mergeOffline(frame,resume,received){
   }
  }
  const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
- function merge(base,local,remote,keys){
+ function merge(base,local,remote,keys,value=(source,key)=>source?.[key]){
   const result={...remote}
   for(const key of keys){
-   if(!equal(base[key],remote[key])||equal(base[key],local[key]))continue
+   const before=value(base,key)
+   if(!equal(before,value(remote,key))||equal(before,value(local,key)))continue
    if(local[key]===undefined)delete result[key]
    else result[key]=local[key]
   }
@@ -30,7 +33,10 @@ function mergeOffline(frame,resume,received){
  const layers=frame.layers.map((remote,i)=>{
   const base=bases.get(i)??offline.base.layers[i],local=doc.layers[i]
   const result=merge(base,local,remote,layerFields)
-  if(!equal(base.style,local.style))result.style=merge(base.style??styleDefaults,local.style??styleDefaults,remote.style??styleDefaults,Object.keys(styleDefaults))
+  if(!equal(base.style,local.style)){
+   const style=merge(base.style,local.style??{},remote.style,Object.keys(styleDefaults),styleValue)
+   if(!equal(style,remote.style??{}))result.style=style
+  }
   return result
  })
  if(equal(layers,frame.layers)||!confirm('전달되지 않은 수정과 연결이 끊긴 동안 바꾼 속성을 상대에게 보낼까요? 충돌하면 초대자의 값이 유지됩니다.'))return frame
@@ -38,7 +44,7 @@ function mergeOffline(frame,resume,received){
 }
 function startParallel(host,token,confirmEdits=false){
  offline=null
- shared={host,token,confirmEdits,pending:[],ids:doc.layers.map((_,i)=>i-doc.layers.length),last:0,clock:0,versions:new Map(),previous:doc}
+ shared={history:[],host,token,confirmEdits,pending:[],ids:doc.layers.map((_,i)=>i-doc.layers.length),last:0,clock:0,versions:new Map(),previous:doc}
  $('undo').disabled=$('redo').disabled=true
  role(true)
 }
@@ -70,6 +76,7 @@ function drawPeer(){
 }
 function publishLayers(cmd){
  const changes=[],edits=[]
+ shared.revert=null
  const stamp=2*(shared.clock+1)+Number(shared.host)
  if(cmd.insert||cmd.delete){
   shared.token=null
@@ -79,6 +86,8 @@ function publishLayers(cmd){
   if(cmd.insert)shared.ids.push(stamp)
   shared.previous=doc
   shared.clock++
+  if(cmd.insert)logEdit('self','추가',1,stamp)
+  else logEdit('self','삭제',removed.size)
   sendBody(JSON.stringify({stamp,remove:[...removed],add:cmd.insert?doc.layers.at(-1):null}))
   presence()
   return
@@ -89,7 +98,7 @@ function publishLayers(cmd){
   const delta={}
   function record(key,value){
    if(shared.confirmEdits&&shared.token){
-    const before=Object.hasOwn(styleDefaults,key)?(old.style??styleDefaults)[key]:old[key]
+    const before=Object.hasOwn(styleDefaults,key)?styleValue(old.style,key):old[key]
     edits.push([i,key,before])
    }
    delta[key]=value
@@ -98,11 +107,17 @@ function publishLayers(cmd){
   for(const key of layerFields){
    if(JSON.stringify(old[key])!==JSON.stringify(layer[key]))record(key,layer[key]??null)
   }
-  for(const key of Object.keys(styleDefaults)){
-   const before=old.style??styleDefaults,after=layer.style??styleDefaults
-   if(before[key]!==after[key])record(key,after[key])
+  if(old.style!==layer.style)for(const key of Object.keys(styleDefaults)){
+   const before=styleValue(old.style,key),after=styleValue(layer.style,key)
+   // Compare each effect by value and send the whole object.
+   if(before!==after&&JSON.stringify(before)!==JSON.stringify(after))record(key,after)
   }
-  if(Object.keys(delta).length)changes.push([shared.ids[i],delta])
+  const keys=Object.keys(delta)
+  if(keys.length){
+   const id=shared.ids[i]
+   changes.push([id,delta])
+   if(cmd.set)shared.revert={id,stamp,keys,old}
+  }
  })
  shared.previous=doc
  if(changes.length){
@@ -112,6 +127,7 @@ function publishLayers(cmd){
    // Bound recovery history if the host stops acknowledging edits.
    if(shared.pending.length>256||shared.pending.reduce((n,[,batch])=>n+batch.length,0)>32768)return leaveRoom()
   }
+  logEdit('self','수정',changes.length,changes[0][0])
   sendBody(JSON.stringify({stamp,changes,confirmEdits:!!edits.length}))
  }
 }
@@ -141,8 +157,9 @@ function applyLayers({stamp,changes=[],remove=[],add,presence:remote}){
  const selected=new Set(Array.from(selection,i=>shared.ids[i]))
  if(add||remove.length){shared.token=null;shared.pending=[]}
  const removed=new Set(remove)
+ const oldCount=shared.ids.length
  const ids=shared.ids.filter(id=>!removed.has(id))
- const layers=doc.layers.filter((_,i)=>!removed.has(shared.ids[i])),updated=[]
+ const layers=doc.layers.filter((_,i)=>!removed.has(shared.ids[i])),updated=[],edited=new Set()
  if(add){
   if(!fixedFrame({layers:[add]}))throw Error()
   const before=ids.findIndex(id=>id>stamp)
@@ -163,6 +180,7 @@ function applyLayers({stamp,changes=[],remove=[],add,presence:remote}){
     else layer[key]=value
    }else throw Error()
    updated.push(id)
+   edited.add(layerId)
   }
   layers[i]=layer
  }
@@ -173,6 +191,9 @@ function applyLayers({stamp,changes=[],remove=[],add,presence:remote}){
  const next=ids.flatMap((id,i)=>selected.has(id)&&!layers[i].hidden?[i]:[])
  if(!apply({open:{...doc,layers}},next))throw Error()
  for(const id of updated)shared.versions.set(id,stamp)
+ logEdit('peer','삭제',oldCount-ids.length+Number(!!add))
+ if(add)logEdit('peer','추가',1,stamp)
+ if(edited.size)logEdit('peer','수정',edited.size,edited.values().next().value)
  if(shared.pending.length){
   const replaced=new Set(updated)
   shared.pending=shared.pending.map(([s,edits])=>[s,edits.filter(([i,key])=>!replaced.has(ids[i]+':'+key))])
@@ -180,4 +201,56 @@ function applyLayers({stamp,changes=[],remove=[],add,presence:remote}){
  shared.previous=doc
  $('dirty').hidden=false
  scheduleBackup()
+}
+
+// The inverse stays local. A newer write to any affected field blocks the whole edit.
+function revertIndex(){
+ const edit=shared?.revert
+ if(!edit||!live()||edit.keys.some(k=>shared.versions.get(edit.id+':'+k)!==edit.stamp))return -1
+ return shared.ids.indexOf(edit.id)
+}
+$('revertMine').onclick=()=>{
+ const i=revertIndex()
+ if(i<0)return showHistory()
+ const {keys,old}=shared.revert
+ const next={...doc.layers[i],style:{...doc.layers[i].style}}
+ for(const key of keys){
+  const paint=Object.hasOwn(styleDefaults,key)
+  const source=paint?old.style:old,target=paint?next.style:next
+  if(source?.[key]===undefined)delete target[key]
+  else target[key]=source[key]
+ }
+ if(!Object.keys(next.style).length)delete next.style
+ if(apply({set:[i,next]},next.hidden?-1:i)){
+  if(shared)shared.revert=null
+  room.close()
+ }
+}
+
+// Keep only session IDs and counts, never a peer's layer contents or document.
+function logEdit(author,kind,count,id){
+ if(!shared||!count)return
+ shared.history.unshift({author,kind,count,id})
+ if(shared.history.length>32)shared.history.pop()
+ if(room.open)showHistory()
+}
+function showHistory(){
+ const log=$('sessionLog')
+ $('revertMine').disabled=revertIndex()<0
+ $('sessionHistory').hidden=!shared
+ log.replaceChildren()
+ if(!shared)return
+ for(const {author,kind,count,id} of shared.history){
+  const row=document.createElement('li'),button=document.createElement('button')
+  row.dataset.author=author
+  button.textContent=(author==='self'?'나':'상대방')+' · '+kind+' × '+count
+  const i=shared.ids.indexOf(id)
+  button.disabled=i<0||doc.layers[i].hidden
+  button.onclick=()=>{
+   const index=shared?.ids.indexOf(id)
+   if(index>=0&&!doc.layers[index].hidden){room.close();choose(index)}
+  }
+  row.append(button)
+  log.append(row)
+ }
 }
