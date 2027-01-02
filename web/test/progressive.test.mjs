@@ -128,6 +128,27 @@ async function edgeWorker(margin) {
   return { inside, queue, messages, calls }
 }
 
+test('returning to the same view redraws current pixels without a second draft', async () => {
+  const { inside, queue, messages, calls } = await edgeWorker(0)
+  vm.runInContext("wasm = engine; files = [{size: 1 << 27}]", inside)
+  async function visit(next, right = 120) {
+    messages.length = 0
+    inside.next = next
+    inside.right = right
+    vm.runInContext('reset(next); look({level:1,x0:10,y0:0,x1:right,y1:100})', inside)
+    while (queue.length) await queue.shift()()
+    return messages.map(m => m.done)
+  }
+  assert.deepEqual(await visit('a'), [0, 1])
+  assert.deepEqual(await visit('b'), [0, 1])
+  assert.deepEqual(await visit('a'), [1])
+  assert.equal(calls.length, 3)
+  assert.deepEqual(calls.at(-1), [1, 10, 0, 110, 100])
+  assert.deepEqual(await visit('b', 140), [0, 1])
+  vm.runInContext('reset()', inside)
+  assert.deepEqual(await visit('a'), [0, 1])
+})
+
 test('large documents draw only visible edges and fill newly exposed pixels on pan', async () => {
   const { inside, queue, messages, calls } = await edgeWorker(0)
   vm.runInContext('wasm = engine; files = [{size: 1 << 27}]; look({level:2,x0:-100,y0:40,x1:0,y1:240})', inside)

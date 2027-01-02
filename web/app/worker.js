@@ -113,7 +113,7 @@ function lack() {
 // Tiles the page holds, by key. The oldest come first.
 const held = new Map()
 let page = '', view = null, wanted = [], level = 0, restless = 0, pumping = false
-let brush, brushInk, drafting = false, crop
+let brush, brushInk, drafting = false, crop, previous, returningView
 // What the numbers of the document's colors mean, as a canvas calls it.
 let colorSpace = 'srgb'
 
@@ -147,9 +147,13 @@ function plan(afterDraft = false) {
   warming = false
   if (!view || !level || view.x1 <= view.x0 || view.y1 <= view.y0) { wanted = []; return }
   const large = files.some(file => file.size >= DRAFT_BYTES) && !!wasm.draw_draft
-  drafting = !held.size && large
+  // Rust keeps the pictures. On a quick return redraw live content without a placeholder pass.
+  const returning = !held.size && returningView?.level === level &&
+    returningView.x0 === view.x0 && returningView.y0 === view.y0 &&
+    returningView.x1 === view.x1 && returningView.y1 === view.y1
+  drafting = !held.size && large && !returning
   // After the first frame leave room for small pans without decoding a whole offscreen tile.
-  const step = drafting || afterDraft ? 1 : 64
+  const step = !held.size || afterDraft ? 1 : 64
   crop = large && {
     x0: Math.floor(view.x0 / step) * step, y0: Math.floor(view.y0 / step) * step,
     x1: Math.ceil(view.x1 / step) * step, y1: Math.ceil(view.y1 / step) * step,
@@ -472,7 +476,10 @@ const actions = {
 }
 
 // The page drops its tiles by itself when it asks for another document.
-function reset() {
+function reset(nextPage) {
+  returningView = previous && previous.page === nextPage ? previous : undefined
+  previous = nextPage !== undefined && held.size && !wanted.length ? { ...view, page } : undefined
+  if (nextPage !== undefined) page = nextPage
   releaseSlice()
   generation++
   warming = false
@@ -501,7 +508,7 @@ onmessage = ({ data }) => serial(async () => {
       const boxes = await ask('damage')
       answer.state = await ask('state')
       // Another page: nothing drawn so far can stay.
-      if (answer.state.page !== page) { page = answer.state.page; reset(); plan(); answer.fresh = true }
+      if (answer.state.page !== page) { reset(answer.state.page); plan(); answer.fresh = true }
       const space = answer.state.wide ? 'display-p3' : 'srgb', isOther = space !== colorSpace
       if (isOther) { colorSpace = space; brush = null }
       answer.tiles = await repair(isOther ? 'all' : boxes)
