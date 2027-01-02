@@ -327,7 +327,7 @@ pub extern "C" fn ask() -> i32 {
 pub extern "C" fn draw(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> i32 {
     run(|desk, _| {
         let picture = desk.picture(zoom, x, y, width.min(4096) as u16, height.min(4096) as u16);
-        Ok(picture.data_as_u8_slice().to_vec())
+        Ok(picture.take_rgba8(vello_cpu::peniko::ImageAlphaType::AlphaPremultiplied))
     })
 }
 
@@ -336,7 +336,7 @@ pub extern "C" fn draw(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> i3
 pub extern "C" fn draw_draft(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> i32 {
     run(|desk, _| {
         let picture = desk.page_pixels(zoom, x, y, width.min(4096) as u16, height.min(4096) as u16, true);
-        Ok(picture.data_as_u8_slice().to_vec())
+        Ok(picture.take_rgba8(vello_cpu::peniko::ImageAlphaType::AlphaPremultiplied))
     })
 }
 
@@ -356,6 +356,15 @@ pub extern "C" fn image_job(i: usize) -> i32 {
     run(|desk, _| {
         let s = &mut desk.session;
         Ok(s.renderer.image_cache().job(i, &*s.ed.origin).unwrap_or_default())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn local_job(i: usize) -> i32 {
+    run(|desk, _| {
+        let s = &mut desk.session;
+        s.renderer.image_cache().local_job(i, &*s.ed.origin);
+        Ok(Vec::new())
     })
 }
 

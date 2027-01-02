@@ -192,11 +192,7 @@ async function decodePairs(helper, count) {
         helper.onmessage = event => resolve(event.data)
         helper.postMessage(data, [data.buffer])
       })
-      if (i + 1 < count) {
-        give(result(await wasm.image_job(i + 1)).slice())
-        give(result(wasm.decode_job()).slice())
-        result(wasm.accept_job(i + 1))
-      }
+      if (i + 1 < count) result(await wasm.local_job(i + 1))
       const pixels = await remote
       clearTimeout(timer)
       if (current !== generation) break
@@ -372,7 +368,7 @@ const actions = {
     const api = (await WebAssembly.instantiate(module, { host: imports })).exports
     wasm = ranges ? { ...api } : api
     if (ranges) {
-      for (const key of ['open', 'open_drawing', 'open_svg', 'open_library', 'ask', 'draw', 'draw_draft', 'plan_images', 'image_job', 'save', 'thumbnail', 'preview', 'image', 'export', 'play_picture', 'share', 'share_load', 'save_shared', 'script', 'switch_tab', 'open_design']) {
+      for (const key of ['open', 'open_drawing', 'open_svg', 'open_library', 'ask', 'draw', 'draw_draft', 'plan_images', 'image_job', 'local_job', 'save', 'thumbnail', 'preview', 'image', 'export', 'play_picture', 'share', 'share_load', 'save_shared', 'script', 'switch_tab', 'open_design']) {
         if (api[key]) wasm[key] = WebAssembly.promising(api[key])
       }
     }

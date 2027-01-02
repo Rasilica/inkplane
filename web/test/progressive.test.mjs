@@ -49,8 +49,8 @@ test('a second decoder overlaps local work and drops late results after a reset'
       events, cancel, setTimeout, clearTimeout,
       engine: {
         memory: new WebAssembly.Memory({ initial: 1 }), out: () => 0, out_len: () => 1,
-        input: () => 0, image_job: () => 1,
-        decode_job: () => events.push('local'), accept_job: i => events.push(i),
+        input: () => 0, image_job: i => { assert.equal(i, 0); return 1 },
+        local_job: i => events.push('local', i), accept_job: i => events.push(i),
       },
       helper: {
         postMessage(data) {
@@ -105,7 +105,7 @@ test('the window can start a sibling decoder without nested Worker support', asy
     engine: {
       memory: new WebAssembly.Memory({ initial: 1 }), out: () => 0, out_len: () => 1,
       input: () => 0, image_job: () => 1, plan_images: () => 8,
-      decode_job: () => 1, accept_job: i => calls.push(i),
+      local_job: i => calls.push(i), accept_job: i => calls.push(i),
     },
   })
   await vm.runInContext('wasm = engine; view = {x0:0,y0:0,x1:512,y1:512}; warmImages()', inside)

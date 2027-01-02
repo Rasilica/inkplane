@@ -184,11 +184,23 @@ impl ImageCache {
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn local_job(&mut self, i: usize, images: &dyn Images) {
+        let Some(key) = self.jobs.get(i).cloned() else { return };
+        if self.entries.contains_key(&key) { return; }
+        let Some(bytes) = self.encoded(images, &key.hash, false) else { return };
+        if bytes.len() > 2 << 20 { return; }
+        if let Some(picture) = decode(&bytes, key.level as u8, None, self.profile, 2_000_000) {
+            self.insert(key, Some(Arc::new(picture)));
+        }
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn decode_job(data: &[u8]) -> Option<Vec<u8>> {
         let [level, wide, bytes @ ..] = data else { return None };
         if *level > 12 { return None; }
         let profile = if *wide == 1 { Profile::DisplayP3 } else { Profile::Srgb };
-        Some(decode(bytes, *level, None, profile, 2_000_000)?.pixmap.data_as_u8_slice().to_vec())
+        let picture = decode(bytes, *level, None, profile, 2_000_000)?;
+        Some(Arc::unwrap_or_clone(picture.pixmap).take_rgba8(ImageAlphaType::AlphaPremultiplied))
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -368,6 +380,11 @@ mod tests {
         assert!(cache.get(&source, &hash, layer, 0.5, None, false).is_none());
         assert_eq!(cache.end_jobs(), 1);
         let pixels = ImageCache::decode_job(&cache.job(0, &source).unwrap()).unwrap();
+        cache.local_job(0, &source);
+        let local = cache.get(&NoImages, &hash, layer, 0.5, None, false).unwrap();
+        assert_eq!(local.pixmap.data_as_u8_slice(), pixels);
+        cache.entries.clear();
+        cache.bytes = 0;
         cache.accept(0, pixels.clone());
         let picture = cache.get(&NoImages, &hash, layer, 0.5, None, false).unwrap();
         assert_eq!(&picture.pixmap.data_as_u8_slice()[..4], &pixels[..4]);
