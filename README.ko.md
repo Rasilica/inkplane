@@ -1,12 +1,12 @@
 <h1 align="center">Inkplane</h1>
 <p align="center"><strong>Mac에서 .fig 파일을 열고, GPT와 함께 레이어를 편집하세요.</strong></p>
 <p align="center">
-<a href="https://github.com/Rasilica/inkplane/releases/tag/v0.4.1"><img alt="Inkplane 0.4.1" src="https://img.shields.io/badge/Inkplane-0.4.1-6454ce?style=flat-square"></a>
+<a href="https://github.com/Rasilica/inkplane/releases/tag/v0.4.2"><img alt="Inkplane 0.4.2" src="https://img.shields.io/badge/Inkplane-0.4.2-6454ce?style=flat-square"></a>
 <img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-202437?style=flat-square">
 <img alt="Rust and WebAssembly" src="https://img.shields.io/badge/Rust-WebAssembly-394daf?style=flat-square">
 <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-087658?style=flat-square"></a>
 </p>
-<p align="center"><a href="https://github.com/Rasilica/inkplane/releases/download/v0.4.1/Inkplane-0.4.1.dmg"><strong>↓ Mac용 다운로드</strong></a>　·　<a href="https://rasilica.github.io/inkplane/#source">편집 체험</a>　·　<a href="desktop/README.md">설치 안내</a>　·　<a href="README.md">English</a></p>
+<p align="center"><a href="https://github.com/Rasilica/inkplane/releases/download/v0.4.2/Inkplane-0.4.2.dmg"><strong>↓ Mac용 다운로드</strong></a>　·　<a href="https://rasilica.github.io/inkplane/#source">편집 체험</a>　·　<a href="desktop/README.md">설치 안내</a>　·　<a href="README.md">English</a></p>
 
 <p align="center"><a href="https://rasilica.github.io/inkplane/"><img width="590" src="docs/orbit-night.webp" alt="Orbit — Night drive"></a></p>
 
