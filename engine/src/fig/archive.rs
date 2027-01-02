@@ -70,7 +70,10 @@ impl Read for Cursor {
             Some(from) => from as usize,
             None => {
                 self.page.resize((size - self.at).min(PAGE as u64) as usize, 0);
-                self.source.read_at(self.at, &mut self.page)?;
+                if let Err(error) = self.source.read_at(self.at, &mut self.page) {
+                    self.page.clear();
+                    return Err(error);
+                }
                 self.page_at = self.at;
                 0
             }
@@ -149,7 +152,9 @@ impl Archive {
 /// it is.
 pub fn write<W: Write>(out: W, old: &[Archive], entries: &[(String, Arc<[u8]>)]) -> Result<W, String> {
     let fail = |e: &dyn std::fmt::Display| format!("cannot write the archive: {e}");
-    let mut zip = ZipWriter::new_stream(out);
+    // Each host write creates a Blob. Batch the small writes from raw ZIP copies.
+    let capacity = if old.is_empty() { 0 } else { 256 << 10 };
+    let mut zip = ZipWriter::new_stream(io::BufWriter::with_capacity(capacity, out));
     let mut written: FxHashSet<String> = entries.iter().map(|(name, _)| name.clone()).collect();
     for (name, bytes) in entries {
         // Everything stored here is already compressed.
@@ -167,5 +172,48 @@ pub fn write<W: Write>(out: W, old: &[Archive], entries: &[(String, Arc<[u8]>)])
             }
         }
     }
-    Ok(zip.finish().map_err(|e| fail(&e))?.into_inner())
+    zip.finish().map_err(|e| fail(&e))?.into_inner().into_inner().map_err(|e| fail(e.error()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_fill_does_not_cache_zeroes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        struct Flaky(AtomicBool);
+        impl Source for Flaky {
+            fn size(&self) -> u64 { 1 }
+            fn read_at(&self, _: u64, out: &mut [u8]) -> io::Result<()> {
+                if self.0.swap(false, Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
+                out[0] = 42;
+                Ok(())
+            }
+        }
+        let source = Arc::new(Flaky(AtomicBool::new(true)));
+        let mut cursor = Cursor { source, at: 0, page: Vec::new(), page_at: 0 };
+        let mut data = [0];
+        assert!(cursor.read(&mut data).is_err());
+        cursor.read_exact(&mut data).unwrap();
+        assert_eq!(data, [42]);
+    }
+
+    #[test]
+    fn copied_archive_batches_writes_and_reports_final_failure() {
+        #[derive(Default)]
+        struct Sink(usize, bool);
+        impl Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if self.1 { return Err(io::ErrorKind::WriteZero.into()); }
+                self.0 += 1;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> io::Result<()> { Ok(()) }
+        }
+        let bytes = write(Vec::new(), &[], &[("canvas.fig".into(), Arc::from([42]))]).unwrap();
+        let old = [Archive::open(Arc::new(bytes)).unwrap()];
+        assert!(write(Sink(0, true), &old, &[]).is_err());
+        assert_eq!(write(Sink::default(), &old, &[]).unwrap().0, 1);
+    }
 }
