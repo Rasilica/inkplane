@@ -197,3 +197,48 @@ test('a shared glass bitmap keeps both tile origins when the view cuts through i
   assert.equal(a.bitmap, b.bitmap)
   for (const tile of [a, b]) assert.equal(tile.i * 512 + tile.x, 450)
 })
+
+test('streamed images copy input once, bound work and accept only completed replies', async () => {
+  const Worker = await startPage(true)
+  const { inside } = new Worker()
+  const accepted = []
+  Object.assign(inside, {
+    setTimeout, clearTimeout,
+    MessageChannel: class {
+      port1 = {
+        postMessage(data) {
+          if (!data) return
+          assert.deepEqual([...data], [2, 0, 7])
+          queueMicrotask(() => this.onmessage({ data: new Uint8Array([9]) }))
+        },
+        close() {},
+      }
+    },
+    postMessage() {},
+    engine: {
+      memory: new WebAssembly.Memory({ initial: 1 }), input: () => 0,
+      out: () => 0, out_len: () => 1, accept_job: i => accepted.push(i),
+      decode_stream() {},
+      plan_images() {
+        vm.runInContext('bytes(0,1)[0]=7', inside)
+        assert.equal(vm.runInContext('host.dispatch(3,2,0,0,1)', inside), true)
+        assert.equal(vm.runInContext('host.dispatch(4,2,0,0,1)', inside), false)
+        return 5
+      },
+    },
+  })
+  await vm.runInContext('ranges=true; files=[{size:400<<20}]; wasm=engine; view={x0:0,y0:0,x1:800,y1:600}; warmImages()', inside)
+  assert.deepEqual(accepted, [3])
+})
+
+test('a blocked decoder channel leaves the Rust image pass usable', async () => {
+  const Worker = await startPage(true)
+  const { inside } = new Worker()
+  Object.assign(inside, {
+    clearTimeout, MessageChannel: class { constructor() { throw Error('blocked') } },
+    engine: { plan_images() {
+      assert.equal(vm.runInContext('host.dispatch(0,1,0,0,1)', inside), false)
+    } },
+  })
+  await vm.runInContext('wasm=engine; view={x0:0,y0:0}; streamImages(100,100)', inside)
+})

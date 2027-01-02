@@ -72,7 +72,13 @@ async function readRange(file, offset, at, length) {
   finally { clearTimeout(timer); port1.close() }
 }
 
+let streamJob
 const host = {
+  dispatch(...args) {
+    // Never unwind a Rust borrow if the page cannot start a decoder.
+    try { return streamJob?.(...args) ?? false }
+    catch { streamJob = undefined; return false }
+  },
   read(file, offset, at, length) {
     try {
       const part = cut(file < 2 ? files[file] : books[file - 2], offset, offset + length)
@@ -175,8 +181,8 @@ function plan(afterDraft = false) {
 }
 
 // Only the compiled code and one compressed picture cross the worker boundary.
-function decoderThread(port, module) {
-  const host = { read: () => 0, write() {}, crashed() {} }
+function decoderThread(port, module, stream) {
+  const host = { dispatch: () => false, read: () => 0, write() {}, crashed() {} }
   const instance = WebAssembly.instantiate(module, { host }).catch(() => null)
   port.onmessage = async ({ data }) => {
     if (!data) return close()
@@ -184,7 +190,8 @@ function decoderThread(port, module) {
     if (!api) return port.postMessage(null)
     const at = api.input(data.length)
     new Uint8Array(api.memory.buffer, at >>> 0, data.length).set(data)
-    if (!api.decode_job()) return port.postMessage(null)
+    data.buffer.transfer?.(0)
+    if (!(stream ? api.decode_stream() : api.decode_job())) return port.postMessage(null)
     const pixels = new Uint8Array(api.memory.buffer, api.out() >>> 0, api.out_len()).slice()
     port.postMessage(pixels, [pixels.buffer])
   }
@@ -209,6 +216,7 @@ async function decodePairs(helper, count) {
       if (current !== generation) break
       if (!pixels) throw Error('image decoder unavailable')
       give(pixels)
+      pixels.buffer.transfer?.(0)
       result(wasm.accept_job(i))
     }
   } finally {
@@ -218,12 +226,53 @@ async function decodePairs(helper, count) {
   }
 }
 
+async function streamImages(width, height) {
+  const current = generation, ready = []
+  let helper, pendingJob, timer
+  streamJob = (index, level, wide, at, length) => {
+    if (pendingJob || ready.length >= 12 || current !== generation) return false
+    if (!helper) {
+      const { port1, port2 } = new MessageChannel()
+      helper = port1
+      postMessage({ type: 'decoder', stream: true, port: port2 }, [port2])
+    }
+    const data = new Uint8Array(length + 2)
+    data.set([level, wide])
+    data.set(bytes(at, length), 2)
+    helper.postMessage(data, [data.buffer])
+    pendingJob = new Promise(resolve => {
+      helper.onmessage = event => {
+        if (event.data?.length) ready.push([index, event.data])
+        pendingJob = null
+        resolve()
+      }
+    })
+    return true
+  }
+  try {
+    await wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height, 1)
+    if (pendingJob) await Promise.race([pendingJob, new Promise(resolve => { timer = setTimeout(resolve, 1500) })])
+    if (current === generation) for (const [i, pixels] of ready) {
+      give(pixels)
+      pixels.buffer.transfer?.(0)
+      result(wasm.accept_job(i))
+    }
+  } finally {
+    streamJob = undefined
+    clearTimeout(timer)
+    helper?.postMessage(null)
+    helper?.close()
+  }
+}
+
 async function warmImages() {
   const width = Math.ceil(view.x1 - view.x0), height = Math.ceil(view.y1 - view.y0)
   if (globalThis.navigator?.hardwareConcurrency < 2 || globalThis.navigator?.deviceMemory <= 2) return
   if (width * height > 4000000 || width > 4096 || height > 4096) return
-  // A second pass over disk ranges needs a separate compressed-image cache.
-  if (ranges && files.some(file => !file.data)) return
+  if (ranges && files.some(file => !file.data)) {
+    if (wasm.decode_stream) await streamImages(width, height)
+    return
+  }
   const count = await wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height)
   if (count < 8) return
   // WebKit can start a worker from the page even when nested workers fail.
@@ -495,7 +544,7 @@ function look(next) {
 }
 
 onmessage = ({ data }) => serial(async () => {
-  if (data.type === 'decoder') return decoderThread(data.port, data.module)
+  if (data.type === 'decoder') return decoderThread(data.port, data.module, data.stream)
   if (data.type === 'view') { look(data.view); return }
   const { id, name, args } = data
   try {

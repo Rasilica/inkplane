@@ -11,6 +11,7 @@ let wasm, file, crash = ''
 const memory = (at, length) => new Uint8Array(wasm.memory.buffer, at >>> 0, length)
 
 const host = {
+  dispatch: () => false,
   read(number, offset, at, length) {
     if (offset + length > file.byteLength) return 0
     memory(at, length).set(new Uint8Array(file, offset, length))

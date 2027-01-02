@@ -163,7 +163,7 @@ test('ranged reads keep one window and release it on replacement and reset', asy
   assert.equal(new Uint8Array(inside.engine.memory.buffer)[(1 << 20) - 1], 42)
 })
 
-test('disk ranges skip the extra image planning pass', async () => {
+test('disk ranges skip the extra planning pass on engines without streaming', async () => {
   const { runInContext } = await import('node:vm')
   const { inside } = new Worker()
   let plans = 0

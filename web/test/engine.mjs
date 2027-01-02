@@ -9,6 +9,7 @@ export async function engine(path = new URL('engine/target/inkplane-engine.wasm'
   const books = []
   const bytes = (at, length) => new Uint8Array(wasm.memory.buffer, at >>> 0, length)
   const host = {
+    dispatch: () => false,
     read(file, offset, at, length) { const from = file < 2 ? files[file] : books[file - 2]; if (offset + length > from.length) return 0; bytes(at, length).set(from.subarray(offset, offset + length)); return 1 },
     write(at, length) { saved.push(bytes(at, length).slice()) },
     crashed(at, length) { crash = decoder.decode(bytes(at, length)) },

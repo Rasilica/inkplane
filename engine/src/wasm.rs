@@ -19,6 +19,7 @@ use std::{
 
 #[link(wasm_import_module = "host")]
 unsafe extern "C" {
+    fn dispatch(index: usize, level: u8, wide: bool, at: *const u8, len: usize) -> bool;
     /// Take the next bytes of a file being saved.
     fn write(at: *const u8, len: usize);
     /// Take the reason of a crash.
@@ -342,10 +343,17 @@ pub extern "C" fn draw_draft(zoom: f64, x: f64, y: f64, width: u32, height: u32)
 
 /// Collect only visible cache misses, without decoding them on this pass.
 #[unsafe(no_mangle)]
-pub extern "C" fn plan_images(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> usize {
+pub extern "C" fn plan_images(zoom: f64, x: f64, y: f64, width: u32, height: u32, stream: u32) -> usize {
     HOST.with_borrow_mut(|host| {
         let desk = &mut host.desk;
-        desk.session.renderer.image_cache().begin_jobs();
+        let cache = desk.session.renderer.image_cache();
+        cache.begin_jobs();
+        if stream != 0 {
+            // SAFETY: the worker copies the image before returning to Rust.
+            cache.dispatch = Some(|i, level, wide, data| unsafe {
+                dispatch(i, level, wide, data.as_ptr(), data.len())
+            });
+        }
         desk.picture(zoom, x, y, width.min(4096) as u16, height.min(4096) as u16);
         desk.session.renderer.image_cache().end_jobs()
     })
@@ -366,6 +374,11 @@ pub extern "C" fn local_job(i: usize) -> i32 {
         s.renderer.image_cache().local_job(i, &*s.ed.origin);
         Ok(Vec::new())
     })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn decode_stream() -> i32 {
+    run(|_, input| Ok(crate::render::ImageCache::decode_limited(&input, 4_000_000).unwrap_or_default()))
 }
 
 #[unsafe(no_mangle)]

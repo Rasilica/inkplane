@@ -60,6 +60,7 @@ struct Entry {
 pub struct ImageCache {
     entries: FxHashMap<Key, Entry>,
     planning: bool,
+    pub(crate) dispatch: Option<fn(usize, u8, bool, &[u8]) -> bool>,
     jobs: Vec<Key>,
     // Recipe, dimensions and decoding usually need the same archive entry in succession.
     pending: Option<(Text, Arc<[u8]>)>,
@@ -133,13 +134,23 @@ impl ImageCache {
             return entry.picture.clone();
         }
         if self.planning {
+            let limit = if self.dispatch.is_some() { 4_000_000 } else { 2_000_000 };
             if recipe.is_none() && !is_form && adjust.is_none() && self.jobs.len() < 256
                 && let Some(Some([w, h])) = self.sizes.get(hash)
-                && (65536..=2_000_000).contains(&(w * h))
+                && (65536..=limit).contains(&(w * h))
                 && w.div_ceil(1 << level) * h.div_ceil(1 << level) <= 262144
                 && !self.jobs.contains(&key)
             {
-                self.jobs.push(key);
+                let index = self.jobs.len();
+                self.jobs.push(key.clone());
+                if let Some(dispatch) = self.dispatch
+                    && let Some(data) = self.encoded(images, hash, true)
+                    && data.len() <= 2 << 20
+                    && !dispatch(index, level as u8, self.profile.is_wide(), &data)
+                    && let Some(picture) = decode(&data, level as u8, None, self.profile, limit as u64)
+                {
+                    self.insert(key, Some(Arc::new(picture)));
+                }
             }
             return None;
         }
@@ -170,6 +181,7 @@ impl ImageCache {
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn end_jobs(&mut self) -> usize {
         self.planning = false;
+        self.dispatch = None;
         self.jobs.len()
     }
 
@@ -196,10 +208,15 @@ impl ImageCache {
 
     #[cfg(any(test, target_arch = "wasm32"))]
     pub(crate) fn decode_job(data: &[u8]) -> Option<Vec<u8>> {
+        Self::decode_limited(data, 2_000_000)
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn decode_limited(data: &[u8], limit: u64) -> Option<Vec<u8>> {
         let [level, wide, bytes @ ..] = data else { return None };
         if *level > 12 { return None; }
         let profile = if *wide == 1 { Profile::DisplayP3 } else { Profile::Srgb };
-        let picture = decode(bytes, *level, None, profile, 2_000_000)?;
+        let picture = decode(bytes, *level, None, profile, limit)?;
         Some(Arc::unwrap_or_clone(picture.pixmap).take_rgba8(ImageAlphaType::AlphaPremultiplied))
     }
 
@@ -403,6 +420,15 @@ mod tests {
         assert_eq!(local.pixmap.data_as_u8_slice(), pixels);
         cache.entries.clear();
         cache.bytes = 0;
+        cache.begin_jobs();
+        cache.dispatch = Some(|_, _, _, _| false);
+        cache.get(&source, &hash, layer, 0.5, None, false);
+        assert_eq!(cache.end_jobs(), 1);
+        assert!(cache.entries.contains_key(&cache.jobs[0]));
+        let local = cache.get(&NoImages, &hash, layer, 0.5, None, false).unwrap();
+        assert_eq!(local.pixmap.data_as_u8_slice(), pixels);
+        cache.entries.clear();
+        cache.bytes = 0;
         cache.accept(0, pixels.clone());
         let picture = cache.get(&NoImages, &hash, layer, 0.5, None, false).unwrap();
         assert_eq!(&picture.pixmap.data_as_u8_slice()[..4], &pixels[..4]);
@@ -492,12 +518,13 @@ mod tests {
 
     #[test]
     fn helper_checks_original_png_size_before_reduction() {
-        for width in [2000, 2001] {
+        for width in [2000, 2001, 4000, 4001] {
             let mut data = std::io::Cursor::new(Vec::new());
             image::RgbImage::new(width, 1000).write_to(&mut data, image::ImageFormat::Png).unwrap();
             let mut job = vec![4, 0];
             job.extend_from_slice(data.get_ref());
             assert_eq!(ImageCache::decode_job(&job).is_some(), width == 2000);
+            assert_eq!(ImageCache::decode_limited(&job, 4_000_000).is_some(), width <= 4000);
             assert!(decode(data.get_ref(), 4, None, Profile::Srgb, MAX_PIXELS).is_some());
             job.truncate(job.len() / 2);
             assert!(ImageCache::decode_job(&job).is_none());

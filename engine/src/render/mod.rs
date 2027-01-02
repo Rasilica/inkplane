@@ -121,6 +121,10 @@ impl Renderer {
         let root = Root { ids, lifted, view: Affine::translate((margin, margin)) * shot.view, background: shot.background };
         let mut painter = painter(doc, scene, images, &mut self.tools, root, [width, height]);
         painter.until = until;
+        if painter.tools.images.dispatch.is_some() {
+            painter.visit();
+            return Pixmap::new(1, 1);
+        }
         let out = painter.run();
         if margin == 0.0 { out } else { crop(&out, margin as u16, shot.width, shot.height) }
     }
@@ -203,6 +207,11 @@ impl Painter<'_> {
     }
 
     fn run(mut self) -> Pixmap {
+        self.visit();
+        self.take_pixels()
+    }
+
+    fn visit(&mut self) {
         let Root { ids, view, background, .. } = self.root;
         if let Some(color) = background {
             self.ctx.set_paint(paint::color(color, 1.0));
@@ -217,7 +226,6 @@ impl Painter<'_> {
                 self.layer(*id, view * place);
             }
         }
-        self.take_pixels()
     }
 
     /// The part of the picture that is behind a layer, seen through `change` of the pixels.
