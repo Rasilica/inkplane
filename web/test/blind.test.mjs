@@ -130,7 +130,7 @@ test('while Rust waits for a slice, a queued command cannot overwrite its input'
   assert.deepEqual(order, ['read', 'resume', 'edit'])
 })
 
-test('image planning shares slices only with the same file and rendering pass', async () => {
+test('ranged reads keep one window and release it on replacement and reset', async () => {
   const { runInContext } = await import('node:vm')
   const { inside } = new Worker()
   let requests = 0
@@ -144,27 +144,30 @@ test('image planning shares slices only with the same file and rendering pass', 
     },
   })
   const read = runInContext('files = [source, other]; wasm = engine; readRange', inside)
-  inside.engine.plan_images = async () => {
-    for (const offset of [0, 1 << 20]) assert.equal(await read(0, offset, 0, 65536), 1)
-    return 2
-  }
-  await runInContext('view = { x0: 0, y0: 0, x1: 800, y1: 600 }; warmImages()', inside)
-  assert.equal(runInContext('planningSlices', inside), false)
+  assert.equal(await read(0, 0, 0, 65536), 1)
+  const first = runInContext('activeSlice.part', inside)
   assert.equal(await read(0, 122, 0, 65536), 1)
   assert.equal(new Uint8Array(inside.engine.memory.buffer)[0], 42)
-  assert.equal(await read(0, 7 * 65536 + 122, 0, 65536), 1)
-  assert.equal(requests, 2)
+  assert.equal(requests, 1)
   assert.equal(await read(1, 0, 0, 65536), 1)
   assert.equal(new Uint8Array(inside.engine.memory.buffer)[0], 19)
+  assert.equal(first.byteLength, 0)
+  const second = runInContext('activeSlice.part', inside)
   runInContext('reset()', inside)
-  assert.equal(await read(0, 1 << 20, 0, 65536), 1)
-  assert.equal(requests, 4)
+  assert.equal(second.byteLength, 0)
+  assert.equal(await read(1, 0, 0, 65536), 1)
+  assert.equal(requests, 3)
+  inside.engine.memory.grow(15)
+  assert.equal(await read(0, 0, 0, 1 << 20), 1)
+  assert.equal(runInContext('activeSlice', inside), undefined)
+  assert.equal(new Uint8Array(inside.engine.memory.buffer)[(1 << 20) - 1], 42)
+})
 
-  inside.large = new Blob(Array(32).fill(inside.source))
-  runInContext('files = [large]; planningSlices = true', inside)
-  for (let i = 0; i < 60; i++) assert.equal(await read(0, i << 20, 0, 65536), 1)
-  const retained = runInContext('plannedSlices.reduce((n, p) => n + p.part.byteLength, 0)', inside)
-  assert.ok(retained > 0 && retained <= 24 << 20)
-  runInContext('view = null; plan()', inside)
-  assert.equal(runInContext('plannedSlices.length', inside), 0)
+test('disk ranges skip the extra image planning pass', async () => {
+  const { runInContext } = await import('node:vm')
+  const { inside } = new Worker()
+  let plans = 0
+  inside.engine = { plan_images() { plans++; return 0 } }
+  await runInContext('ranges = true; files = [{size: 400 << 20}]; wasm = engine; view = {x0:0,y0:0,x1:800,y1:600}; warmImages()', inside)
+  assert.equal(plans, 0)
 })
