@@ -318,18 +318,27 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
     let pixels = from.as_chunks::<N>().0;
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
-    // Opaque RGB photos need neither alpha weighting nor edge clamps for complete pairs.
-    if N == 3 && w.is_multiple_of(2) && w > 0 {
-        let stride = w as usize * 3;
-        for rows in from.chunks(2 * stride) {
+    let average = |block: [[u8; N]; 4]| {
+        let opacity = |p: &[u8; N]| u32::from(p.get(3).copied().unwrap_or(255));
+        let alpha: u32 = block.iter().map(opacity).sum();
+        let rgb = |c: usize| {
+            if alpha == 4 * 255 {
+                let sum: u32 = block.iter().map(|p| u32::from(p[c])).sum();
+                return ((sum + 2) / 4) as u8;
+            }
+            let sum: u32 = block.iter().map(|p| u32::from(p[c]) * opacity(p)).sum();
+            (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
+        };
+        [rgb(0), rgb(1), rgb(2), ((alpha + 2) / 4) as u8]
+    };
+    // Complete pairs need no edge checks. Repeat the last row for odd heights.
+    if w.is_multiple_of(2) && w > 0 {
+        let stride = w as usize;
+        for rows in pixels.chunks(2 * stride) {
             let top = &rows[..stride];
             let bottom = rows.get(stride..2 * stride).unwrap_or(top);
-            for (a, b) in top.as_chunks::<6>().0.iter().zip(bottom.as_chunks::<6>().0) {
-                let avg = |i: usize| {
-                    let sum = u16::from(a[i]) + u16::from(a[i + 3]) + u16::from(b[i]) + u16::from(b[i + 3]);
-                    ((sum + 2) / 4) as u8
-                };
-                out.extend_from_slice(&[avg(0), avg(1), avg(2), 255]);
+            for (a, b) in top.as_chunks::<2>().0.iter().zip(bottom.as_chunks::<2>().0) {
+                out.extend_from_slice(&average([a[0], a[1], b[0], b[1]]));
             }
         }
         return image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel");
@@ -342,17 +351,7 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
             let right = (left + 1).min(w - 1);
             let block = [pixels[(top + left) as usize], pixels[(top + right) as usize],
                          pixels[(bottom + left) as usize], pixels[(bottom + right) as usize]];
-            let opacity = |p: &[u8; N]| u32::from(p.get(3).copied().unwrap_or(255));
-            let alpha: u32 = block.iter().map(opacity).sum();
-            let rgb = |c: usize| {
-                if alpha == 4 * 255 {
-                    let sum: u32 = block.iter().map(|p| u32::from(p[c])).sum();
-                    return ((sum + 2) / 4) as u8;
-                }
-                let sum: u32 = block.iter().map(|p| u32::from(p[c]) * opacity(p)).sum();
-                (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
-            };
-            out.extend_from_slice(&[rgb(0), rgb(1), rgb(2), ((alpha + 2) / 4) as u8]);
+            out.extend_from_slice(&average(block));
         }
     }
     image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel")
@@ -361,6 +360,25 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paired_rgba_matches_clamped_blocks() {
+        for w in [2, 4, 18, 512] {
+            for h in [1, 2, 5] {
+                let rgba = image::RgbaImage::from_fn(w, h, |x, y| {
+                    let alpha = [0, 255, 127, 1, 254][(x / 2 % 5) as usize];
+                    image::Rgba([(x * 99 + y) as u8, (x + 37 * y) as u8, 255, alpha])
+                });
+                // An extra column forces the odd-width fallback without changing complete pairs.
+                let padded = image::RgbaImage::from_fn(w + 1, h, |x, y| *rgba.get_pixel(x.min(w - 1), y));
+                let expected = halve::<4>(&padded, padded.dimensions());
+                let actual = halve::<4>(&rgba, rgba.dimensions());
+                for (x, y, pixel) in actual.enumerate_pixels() {
+                    assert_eq!(pixel, expected.get_pixel(x, y));
+                }
+            }
+        }
+    }
 
     #[test]
     fn parallel_picture_keeps_premultiplied_alpha() {
