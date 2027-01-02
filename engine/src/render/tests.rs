@@ -139,6 +139,27 @@ fn group_opacity_applies_to_the_group_as_a_whole() {
 }
 
 #[test]
+fn clipped_images_are_not_read_until_visible() {
+    struct Source(std::cell::Cell<bool>);
+    impl Images for Source {
+        fn image(&self, _: &str) -> Option<Arc<[u8]>> {
+            self.0.set(true);
+            None
+        }
+    }
+    for (x, visible) in [(20.0, false), (9.0, true)] {
+        let mut b = Board::new();
+        let frame = b.at(b.page, Kind::Frame, [0.0, 0.0, 10.0, 10.0], |n| (n.clips, n.fills) = (true, fill(RED)));
+        let photo = Paint { kind: PaintKind::Image, image: Some("photo".into()), ..Paint::default() };
+        b.at(frame, Kind::Rectangle, [x, 0.0, 10.0, 10.0], |n| n.fills = [photo].into());
+        let source = Source(std::cell::Cell::default());
+        let shot = Shot { view: Affine::IDENTITY, width: 40, height: 40, background: None };
+        Renderer::default().render(&b.doc, &mut b.scene(), &source, &[b.page], shot);
+        assert_eq!(source.0.get(), visible);
+    }
+}
+
+#[test]
 fn frames_clip_and_groups_do_not() {
     for (clips, want) in [(true, [255; 4]), (false, [255, 0, 0, 255])] {
         let mut b = Board::new();

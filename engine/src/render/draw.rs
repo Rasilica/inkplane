@@ -134,7 +134,9 @@ impl Painter<'_> {
         let world = parent * node.transform.affine();
         let extent = self.scene.extent(self.doc, id);
         let ink = world.transform_rect_bbox(extent.ink);
-        if ink.intersect(self.canvas()).area() <= 0.0 || (ink.width() < SPECK && ink.height() < SPECK) {
+        // Backdrop passes must still reach their stop layer, even outside a clip.
+        let visible = if self.until.is_some() { self.canvas() } else { self.visible() };
+        if ink.intersect(visible).area() <= 0.0 || (ink.width() < SPECK && ink.height() < SPECK) {
             return;
         }
         let areas = if node.kind == Kind::Text { Arc::default() } else { self.scene.areas(self.doc, id) };

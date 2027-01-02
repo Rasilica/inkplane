@@ -16,7 +16,7 @@ use crate::{
     node::{Kind, Rgba},
     scene::Scene,
 };
-use kurbo::{Affine, BezPath, Rect};
+use kurbo::{Affine, BezPath, Rect, Shape as _};
 use std::sync::Arc;
 use vello_cpu::{
     Image, ImageSource, RenderContext, Resources,
@@ -56,6 +56,7 @@ struct Tools {
 }
 
 struct ClipPath {
+    visible: Rect,
     world: Affine,
     path: BezPath,
     rule: Fill,
@@ -192,6 +193,10 @@ impl Painter<'_> {
         Rect::new(0.0, 0.0, self.width.into(), self.height.into())
     }
 
+    fn visible(&self) -> Rect {
+        self.clips.last().map_or_else(|| self.canvas(), |clip| clip.visible)
+    }
+
     fn run(mut self) -> Pixmap {
         let Root { ids, view, background, .. } = self.root;
         if let Some(color) = background {
@@ -222,7 +227,9 @@ impl Painter<'_> {
         self.ctx.set_transform(world);
         self.ctx.set_fill_rule(rule);
         self.ctx.push_clip_path(&path);
-        self.clips.push(ClipPath { world, path, rule });
+        let bounds = world.transform_rect_bbox(path.bounding_box()).expand();
+        let visible = self.visible().intersect(bounds);
+        self.clips.push(ClipPath { visible, world, path, rule });
     }
 
     fn pop_clip(&mut self) {
