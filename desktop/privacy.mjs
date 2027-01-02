@@ -4,7 +4,7 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8', maxBuffer
 const stop = reason => { console.error('Release stopped: ' + reason); process.exit(1) }
 const email = /[\w.+-]+@[\w.-]+\.[a-z]{2,}/i
 const local = /\/(?:Users|Volumes|home)\/|-----BEGIN [\w ]*PRIVATE KEY-----/i
-const blocked = /(?:^|\/)(?:\.env(?:\..*)?|AGENTS\.md|.*\.(?:db|sqlite3?|fig|key|pem|p12|dmg|log|bak))$/i
+const blocked = /(?:^|\/)(?:\.env(?:\..*)?|AGENTS\.md|.*\.(?:db|sqlite3?|fig|inkplane|part|key|pem|p12|dmg|log|bak))$/i
 if (git('status', '--porcelain')) stop('commit or isolate local changes before signing')
 git('merge-base', '--is-ancestor', 'origin/main', 'HEAD')
 for (const id of git('rev-list', 'origin/main..HEAD').trim().split('\n').filter(Boolean)) {

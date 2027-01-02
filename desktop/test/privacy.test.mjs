@@ -20,7 +20,7 @@ test('release review checks intermediate commits without printing private data',
   commit()
   assert.equal(check().status, 0)
   const email = ['private', 'example.org'].join('@')
-  for (const [file, data, author] of [['notes', email, false], ['backup.db', 'data', false], ['clean', 'ok', true]]) {
+  for (const [file, data, author] of [['notes', email, false], ['backup.db', 'data', false], ['.inkplane-1-0.part', 'bytes', false], ['client.inkplane', 'bytes', false], ['clean', 'ok', true]]) {
     if (author) git('config', 'user.email', email)
     writeFileSync(join(cwd, file), data)
     git('add', file)
