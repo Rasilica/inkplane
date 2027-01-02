@@ -303,6 +303,22 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
     let pixels = from.as_chunks::<N>().0;
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    // Opaque RGB photos need neither alpha weighting nor edge clamps for complete pairs.
+    if N == 3 && w.is_multiple_of(2) && w > 0 {
+        let stride = w as usize * 3;
+        for rows in from.chunks(2 * stride) {
+            let top = &rows[..stride];
+            let bottom = rows.get(stride..2 * stride).unwrap_or(top);
+            for (a, b) in top.as_chunks::<6>().0.iter().zip(bottom.as_chunks::<6>().0) {
+                let avg = |i: usize| {
+                    let sum = u16::from(a[i]) + u16::from(a[i + 3]) + u16::from(b[i]) + u16::from(b[i + 3]);
+                    ((sum + 2) / 4) as u8
+                };
+                out.extend_from_slice(&[avg(0), avg(1), avg(2), 255]);
+            }
+        }
+        return image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel");
+    }
     for y in 0..nh {
         let top = y * 2 * w;
         let bottom = (y * 2 + 1).min(h - 1) * w;
@@ -376,6 +392,23 @@ mod tests {
         }
         assert_eq!(source.0.get(), 1);
         assert!(cache.pending.is_none());
+    }
+
+    #[test]
+    fn opaque_rows_match_rounded_channel_averages() {
+        for w in [1, 2, 7, 8, 9, 31, 32, 33, 1920] {
+            let rgb = image::RgbImage::from_fn(w, 5, |x, y| {
+                image::Rgb([(x * 91 + y * 53) as u8, (x * 17 + y) as u8, 255])
+            });
+            let half = halve::<3>(&rgb, rgb.dimensions());
+            for (x, y, pixel) in half.enumerate_pixels() {
+                let channel = |c: usize| {
+                    let at = |dx: u32, dy: u32| u32::from(rgb.get_pixel((2 * x + dx).min(w - 1), (2 * y + dy).min(4))[c]);
+                    ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8
+                };
+                assert_eq!(pixel.0, [channel(0), channel(1), channel(2), 255]);
+            }
+        }
     }
 
     #[test]
