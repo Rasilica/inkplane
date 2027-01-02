@@ -233,18 +233,26 @@ fn form(picture: &Picture) -> Picture {
 fn halve(from: &image::RgbaImage) -> image::RgbaImage {
     let (w, h) = from.dimensions();
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
-    let raw = from.as_raw();
-    let at = |x: u32, y: u32| ((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize;
+    let pixels = from.as_raw().as_chunks::<4>().0;
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
     for y in 0..nh {
+        let top = y * 2 * w;
+        let bottom = (y * 2 + 1).min(h - 1) * w;
         for x in 0..nw {
-            let spots = [at(x * 2, y * 2), at(x * 2 + 1, y * 2), at(x * 2, y * 2 + 1), at(x * 2 + 1, y * 2 + 1)];
-            let alpha: u32 = spots.iter().map(|i| u32::from(raw[i + 3])).sum();
-            for c in 0..3 {
-                let sum: u32 = spots.iter().map(|i| u32::from(raw[i + c]) * u32::from(raw[i + 3])).sum();
-                out.push((sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8);
-            }
-            out.push(((alpha + 2) / 4) as u8);
+            let left = x * 2;
+            let right = (left + 1).min(w - 1);
+            let block = [pixels[(top + left) as usize], pixels[(top + right) as usize],
+                         pixels[(bottom + left) as usize], pixels[(bottom + right) as usize]];
+            let alpha: u32 = block.iter().map(|p| u32::from(p[3])).sum();
+            let rgb = |c: usize| {
+                if alpha == 4 * 255 {
+                    let sum: u32 = block.iter().map(|p| u32::from(p[c])).sum();
+                    return ((sum + 2) / 4) as u8;
+                }
+                let sum: u32 = block.iter().map(|p| u32::from(p[c]) * u32::from(p[3])).sum();
+                (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
+            };
+            out.extend_from_slice(&[rgb(0), rgb(1), rgb(2), ((alpha + 2) / 4) as u8]);
         }
     }
     image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel")
@@ -276,6 +284,15 @@ mod tests {
         }
         assert_eq!(source.0.get(), 1);
         assert!(cache.pending.is_none());
+    }
+
+    #[test]
+    fn halving_rounds_opaque_pixels_and_repeats_odd_edges() {
+        let image = image::RgbaImage::from_raw(3, 1, vec![
+            0, 254, 1, 255, 1, 255, 3, 255, 42, 0, 5, 128,
+        ]).unwrap();
+        let half = halve(&image);
+        assert_eq!(half.as_raw(), &[1, 255, 2, 255, 42, 0, 5, 128]);
     }
 
     #[test]
