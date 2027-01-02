@@ -59,6 +59,8 @@ struct Entry {
 #[derive(Default)]
 pub struct ImageCache {
     entries: FxHashMap<Key, Entry>,
+    planning: bool,
+    jobs: Vec<Key>,
     // Recipe, dimensions and decoding usually need the same archive entry in succession.
     pending: Option<(Text, Arc<[u8]>)>,
     sizes: FxHashMap<Text, Option<[u32; 2]>>,
@@ -130,6 +132,17 @@ impl ImageCache {
             entry.used = self.clock;
             return entry.picture.clone();
         }
+        if self.planning {
+            if recipe.is_none() && !is_form && adjust.is_none() && self.jobs.len() < 256
+                && let Some(Some([w, h])) = self.sizes.get(hash)
+                && (65536..=2_000_000).contains(&(w * h))
+                && w.div_ceil(1 << level) * h.div_ceil(1 << level) <= 262144
+                && !self.jobs.contains(&key)
+            {
+                self.jobs.push(key);
+            }
+            return None;
+        }
         let picture = if is_form {
             self.get(images, hash, layer, scale, adjust, false).map(|p| Arc::new(form(&p)))
         } else if let Some(recipe) = recipe {
@@ -137,11 +150,59 @@ impl ImageCache {
         } else {
             self.encoded(images, hash, false).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile)).map(Arc::new)
         };
+        self.insert(key, picture.clone());
+        picture
+    }
+
+    fn insert(&mut self, key: Key, picture: Option<Arc<Picture>>) {
         let bytes = picture.as_ref().map_or(0, |p| p.pixmap.data().len() * 4);
         self.bytes += bytes;
-        self.entries.insert(key, Entry { picture: picture.clone(), bytes, used: self.clock });
+        self.entries.insert(key, Entry { picture, bytes, used: self.clock });
         self.shrink();
-        picture
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn begin_jobs(&mut self) {
+        self.jobs.clear();
+        self.planning = true;
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn end_jobs(&mut self) -> usize {
+        self.planning = false;
+        self.jobs.len()
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn job(&self, i: usize, images: &dyn Images) -> Option<Vec<u8>> {
+        let key = self.jobs.get(i)?;
+        let bytes = images.image(&key.hash)?;
+        if bytes.len() > 2 << 20 { return None; }
+        let mut data = vec![key.level as u8, self.profile.is_wide() as u8];
+        data.extend_from_slice(&bytes);
+        Some(data)
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn decode_job(data: &[u8]) -> Option<Vec<u8>> {
+        let [level, wide, bytes @ ..] = data else { return None };
+        if *level > 12 { return None; }
+        let [w, h] = dimensions(bytes)?;
+        if w * h > 2_000_000 { return None; }
+        let profile = if *wide == 1 { Profile::DisplayP3 } else { Profile::Srgb };
+        Some(decode(bytes, *level, None, profile)?.pixmap.data_as_u8_slice().to_vec())
+    }
+
+    #[cfg(any(test, target_arch = "wasm32"))]
+    pub(crate) fn accept(&mut self, i: usize, data: Vec<u8>) {
+        let Some(key) = self.jobs.get(i).cloned() else { return };
+        let Some(Some(size)) = self.sizes.get(&key.hash) else { return };
+        let [w, h] = size.map(|n| n.div_ceil(1 << key.level));
+        if data.len() != (w * h * 4) as usize || self.entries.contains_key(&key) { return; }
+        let clear = data.chunks_exact(4).any(|p| p[3] < 255);
+        let metadata = PixelMetadata::new(ImageAlphaType::AlphaPremultiplied, clear);
+        let pixmap = Arc::new(Pixmap::from_parts(data, w as u16, h as u16, metadata));
+        self.insert(key, Some(Arc::new(Picture { pixmap })));
     }
 
     fn shrink(&mut self) {
@@ -269,6 +330,29 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_picture_keeps_premultiplied_alpha() {
+        struct Source(Arc<[u8]>);
+        impl Images for Source {
+            fn image(&self, _: &str) -> Option<Arc<[u8]>> { Some(self.0.clone()) }
+        }
+        let mut data = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(256, 256, image::Rgba([200, 40, 2, 128]))
+            .write_to(&mut data, image::ImageFormat::Png).unwrap();
+        let source = Source(data.into_inner().into());
+        let mut cache = ImageCache::default();
+        let hash = Text::from("test");
+        let layer = Size::new(128.0, 128.0);
+        cache.size(&source, &hash);
+        cache.begin_jobs();
+        assert!(cache.get(&source, &hash, layer, 0.5, None, false).is_none());
+        assert_eq!(cache.end_jobs(), 1);
+        let pixels = ImageCache::decode_job(&cache.job(0, &source).unwrap()).unwrap();
+        cache.accept(0, pixels.clone());
+        let picture = cache.get(&NoImages, &hash, layer, 0.5, None, false).unwrap();
+        assert_eq!(&picture.pixmap.data_as_u8_slice()[..4], &pixels[..4]);
+    }
 
     #[test]
     fn first_draw_reads_picture_once() {

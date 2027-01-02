@@ -125,6 +125,11 @@ impl Renderer {
         if margin == 0.0 { out } else { crop(&out, margin as u16, shot.width, shot.height) }
     }
 
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn image_cache(&mut self) -> &mut ImageCache {
+        &mut self.tools.images
+    }
+
     pub fn image_bytes(&self) -> usize {
         self.tools.images.bytes()
     }

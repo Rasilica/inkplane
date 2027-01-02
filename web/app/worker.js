@@ -85,6 +85,8 @@ function visible(i, j) {
 }
 
 function plan() {
+  generation++
+  warming = false
   if (!view || !level) return
   drafting = !held.size && files.some(file => file.size >= DRAFT_BYTES) && !!wasm.draw_draft
   const middle = [(view.x0 + view.x1) / 2 / TILE - .5, (view.y0 + view.y1) / 2 / TILE - .5]
@@ -96,10 +98,81 @@ function plan() {
   pump()
 }
 
+// Only the compiled code and one compressed picture cross the worker boundary.
+function decoderThread() {
+  let instance
+  onmessage = async ({ data }) => {
+    if (data.module) {
+      const host = { read: () => 0, write() {}, crashed() {} }
+      instance = WebAssembly.instantiate(data.module, { host }).catch(() => null)
+      return
+    }
+    const api = (await instance)?.exports
+    if (!api) return postMessage(null)
+    const at = api.input(data.length)
+    new Uint8Array(api.memory.buffer, at >>> 0, data.length).set(data)
+    if (!api.decode_job()) return postMessage(null)
+    const pixels = new Uint8Array(api.memory.buffer, api.out() >>> 0, api.out_len()).slice()
+    postMessage(pixels, [pixels.buffer])
+  }
+}
+
+let compiled, generation = 0, warming = false
+
+async function decodePairs(helper, count) {
+  const current = generation
+  let timer
+  try {
+    for (let i = 0; i < count && current === generation; i += 2) {
+      const data = result(wasm.image_job(i)).slice()
+      const remote = new Promise((resolve, reject) => {
+        timer = setTimeout(() => reject(Error('image timeout')), 1500)
+        helper.onerror = event => { event.preventDefault(); reject(Error('image worker')) }
+        helper.onmessage = event => resolve(event.data)
+        helper.postMessage(data, [data.buffer])
+      })
+      if (i + 1 < count) {
+        give(result(wasm.image_job(i + 1)).slice())
+        give(result(wasm.decode_job()).slice())
+        result(wasm.accept_job(i + 1))
+      }
+      const pixels = await remote
+      clearTimeout(timer)
+      if (current !== generation) break
+      if (!pixels) throw Error('image decoder unavailable')
+      give(pixels)
+      result(wasm.accept_job(i))
+    }
+  } finally {
+    clearTimeout(timer)
+    helper.terminate()
+  }
+}
+
+async function warmImages() {
+  const width = Math.ceil(view.x1 - view.x0), height = Math.ceil(view.y1 - view.y0)
+  if (globalThis.navigator?.hardwareConcurrency < 2 || globalThis.navigator?.deviceMemory <= 2) return
+  if (width * height > 4000000 || width > 4096 || height > 4096) return
+  const count = wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height)
+  if (count < 8) return
+  const url = URL.createObjectURL(new Blob(['(' + decoderThread.toString() + ')()'], { type: 'text/javascript' }))
+  try {
+    const helper = new Worker(url)
+    try { helper.postMessage({ module: compiled }) }
+    catch (error) { helper.terminate(); throw error }
+    await decodePairs(helper, count)
+  } finally { URL.revokeObjectURL(url) }
+}
+
 function pump() {
   if (pumping) return
   pumping = true
-  setTimeout(() => {
+  setTimeout(async () => {
+    if (warming) {
+      warming = false
+      try { await warmImages() }
+      catch { console.warn('Parallel image loading unavailable, continuing on the editor worker') }
+    }
     pumping = false
     const start = performance.now()
     const wait = restless - start
@@ -117,7 +190,10 @@ function pump() {
       }
     }
     // Draft tiles remain dirty. Yield to the window before decoding the full pictures.
-    if (drafting && !wanted.length && tiles.length) plan()
+    if (drafting && !wanted.length && tiles.length) {
+      plan()
+      warming = typeof Worker === 'function' && !!wasm.plan_images
+    }
     lack()
     if (tiles.length) postMessage({ type: 'tiles', tiles, drop: evict(), done: wanted.length ? 0 : level }, shift)
     if (wanted.length) pump()
@@ -224,6 +300,7 @@ function readDocument({ from, over }, open) {
 
 const actions = {
   async start({ module, token }) {
+    compiled = module
     wasm = (await WebAssembly.instantiate(module, { host })).exports
     give(encoder.encode(token))
     result(wasm.start())
@@ -326,6 +403,8 @@ const actions = {
 
 // The page drops its tiles by itself when it asks for another document.
 function reset() {
+  generation++
+  warming = false
   held.clear()
   wanted = []
 }

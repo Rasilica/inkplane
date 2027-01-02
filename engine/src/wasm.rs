@@ -340,6 +340,38 @@ pub extern "C" fn draw_draft(zoom: f64, x: f64, y: f64, width: u32, height: u32)
     })
 }
 
+/// Collect only visible cache misses, without decoding them on this pass.
+#[unsafe(no_mangle)]
+pub extern "C" fn plan_images(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> usize {
+    HOST.with_borrow_mut(|host| {
+        let desk = &mut host.desk;
+        desk.session.renderer.image_cache().begin_jobs();
+        desk.picture(zoom, x, y, width.min(4096) as u16, height.min(4096) as u16);
+        desk.session.renderer.image_cache().end_jobs()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn image_job(i: usize) -> i32 {
+    run(|desk, _| {
+        let s = &mut desk.session;
+        Ok(s.renderer.image_cache().job(i, &*s.ed.origin).unwrap_or_default())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn decode_job() -> i32 {
+    run(|_, input| Ok(crate::render::ImageCache::decode_job(&input).unwrap_or_default()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn accept_job(i: usize) -> i32 {
+    run(|desk, data| {
+        desk.session.renderer.image_cache().accept(i, data);
+        Ok(Vec::new())
+    })
+}
+
 /// Pixels around a part of the page that have to be drawn along with it.
 #[unsafe(no_mangle)]
 pub extern "C" fn margin(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> f64 {
