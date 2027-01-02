@@ -24,6 +24,48 @@ const encoder = new TextEncoder(), decoder = new TextDecoder()
 // Addresses above 2 GB arrive as negative numbers.
 const bytes = (at, length) => new Uint8Array(wasm.memory.buffer, at >>> 0, length)
 
+// Only one Rust call may hold the engine while a page reads a slice.
+let pending, ranges = false
+function serial(run) {
+  if (!ranges) return run()
+  const next = Promise.resolve(pending).then(run)
+  pending = next.catch(error => console.error(error))
+  return next
+}
+
+// Batch adjacent 64 KiB engine reads without retaining a buffer per tab.
+const READ_AHEAD = 512 * 1024
+let blockSource, blockOffset, blockBytes
+async function readRange(file, offset, at, length) {
+  const source = file < 2 ? files[file] : books[file - 2]
+  if (source?.data) return host.read(file, offset, at, length)
+  if (!source || offset < 0 || offset + length > source.size) return 0
+  if (source === blockSource && offset >= blockOffset && offset + length <= blockOffset + blockBytes.byteLength) {
+    bytes(at, length).set(new Uint8Array(blockBytes, offset - blockOffset, length))
+    return 1
+  }
+  const { port1, port2 } = new MessageChannel()
+  let timer
+  try {
+    const size = Math.min(source.size - offset, Math.max(length, READ_AHEAD))
+    const reply = new Promise(resolve => {
+      timer = setTimeout(() => resolve(null), 30000)
+      port1.onmessage = event => resolve(event.data)
+    })
+    postMessage({ type: 'range', blob: source.slice(offset, offset + size), port: port2 }, [port2])
+    const part = await reply
+    if (part?.byteLength !== size) return 0
+    bytes(at, length).set(new Uint8Array(part, 0, length))
+    if (size <= READ_AHEAD) {
+      blockSource = source
+      blockOffset = offset
+      blockBytes = part
+    }
+    return 1
+  } catch { return 0 }
+  finally { clearTimeout(timer); port1.close() }
+}
+
 const host = {
   read(file, offset, at, length) {
     try {
@@ -48,9 +90,9 @@ function result(status) {
   return data
 }
 
-function ask(name, args) {
+async function ask(name, args) {
   give(encoder.encode(name + '\n' + (args === undefined ? '' : JSON.stringify(args))))
-  return JSON.parse(decoder.decode(result(wasm.ask())))
+  return JSON.parse(decoder.decode(result(await wasm.ask())))
 }
 
 /** Tell the page once when something shown needs another font. */
@@ -71,8 +113,8 @@ let colorSpace = 'srgb'
 
 function key(level, i, j) { return level + '/' + i + '/' + j }
 
-function paint(x, y, width, height, draw = wasm.draw) {
-  result(draw(level, x / level, y / level, width, height))
+async function paint(x, y, width, height, draw = wasm.draw) {
+  result(await draw(level, x / level, y / level, width, height))
   const pixels = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, wasm.out() >>> 0, width * height * 4).slice(), width, height, { colorSpace })
   if (!brush || brush.width !== width || brush.height !== height) {
     brush = new OffscreenCanvas(width, height)
@@ -123,14 +165,14 @@ async function decodePairs(helper, count) {
   let timer
   try {
     for (let i = 0; i < count && current === generation; i += 2) {
-      const data = result(wasm.image_job(i)).slice()
+      const data = result(await wasm.image_job(i)).slice()
       const remote = new Promise((resolve, reject) => {
         timer = setTimeout(() => reject(Error('image timeout')), 1500)
         helper.onmessage = event => resolve(event.data)
         helper.postMessage(data, [data.buffer])
       })
       if (i + 1 < count) {
-        give(result(wasm.image_job(i + 1)).slice())
+        give(result(await wasm.image_job(i + 1)).slice())
         give(result(wasm.decode_job()).slice())
         result(wasm.accept_job(i + 1))
       }
@@ -152,7 +194,7 @@ async function warmImages() {
   const width = Math.ceil(view.x1 - view.x0), height = Math.ceil(view.y1 - view.y0)
   if (globalThis.navigator?.hardwareConcurrency < 2 || globalThis.navigator?.deviceMemory <= 2) return
   if (width * height > 4000000 || width > 4096 || height > 4096) return
-  const count = wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height)
+  const count = await wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height)
   if (count < 8) return
   // WebKit can start a worker from the page even when nested workers fail.
   const { port1, port2 } = new MessageChannel()
@@ -163,7 +205,7 @@ async function warmImages() {
 function pump() {
   if (pumping) return
   pumping = true
-  setTimeout(async () => {
+  setTimeout(() => serial(async () => {
     if (warming) {
       warming = false
       try { await warmImages() }
@@ -176,7 +218,7 @@ function pump() {
     const tiles = [], shift = []
     while (wanted.length && performance.now() - start < SLICE) {
       const { i, j, w, h, part } = block()
-      const bitmap = paint(i * TILE, j * TILE, w * TILE, h * TILE, drafting ? wasm.draw_draft : wasm.draw)
+      const bitmap = await paint(i * TILE, j * TILE, w * TILE, h * TILE, drafting ? wasm.draw_draft : wasm.draw)
       shift.push(bitmap)
       for (const [x, y] of part) {
         const name = key(level, x, y)
@@ -193,7 +235,7 @@ function pump() {
     lack()
     if (tiles.length) postMessage({ type: 'tiles', tiles, drop: evict(), done: wanted.length ? 0 : level }, shift)
     if (wanted.length) pump()
-  })
+  }))
 }
 
 // Take the next tiles to draw as one picture. Glass has to be worked out again for each picture
@@ -225,7 +267,7 @@ function evict() {
 }
 
 // Draw what an edit changed right away, so outlines and pixels move together.
-function repair(boxes) {
+async function repair(boxes) {
   if (!level || !view) return []
   if (boxes === 'all') {
     for (const name of held.keys()) held.set(name, false)
@@ -245,7 +287,7 @@ function repair(boxes) {
     }
     if (x0 >= x1) continue
     if (!fresh || at !== level || !visible(i, j) || performance.now() - start > 60) { held.set(name, false); continue }
-    parts.push({ level, i, j, x: x0, y: y0, bitmap: paint(i * TILE + x0, j * TILE + y0, x1 - x0, y1 - y0) })
+    parts.push({ level, i, j, x: x0, y: y0, bitmap: await paint(i * TILE + x0, j * TILE + y0, x1 - x0, y1 - y0) })
   }
   plan()
   return parts
@@ -270,12 +312,12 @@ function sent(data) {
   return { note: JSON.parse(decoder.decode(parts[0])), messages: parts.slice(1) }
 }
 
-function step(name, data = new Uint8Array()) {
+async function step(name, data = new Uint8Array()) {
   const head = encoder.encode(name + '\n'), all = new Uint8Array(head.length + data.length)
   all.set(head)
   all.set(data, head.length)
   give(all)
-  return result(wasm.share())
+  return result(await wasm.share())
 }
 
 /** The answer of opening a file. Most of what can be wrong with one means nothing to a person. */
@@ -284,11 +326,11 @@ function opened(status) {
 }
 
 // WASM reads pictures lazily by file number, including after a failed reload.
-function readDocument({ from, over }, open) {
+async function readDocument({ from, over }, open) {
   const old = files
   files = over ? [over, from] : [from]
   try {
-    const value = open(files[0].size, over ? from.size : 0)
+    const value = await open(files[0].size, over ? from.size : 0)
     reset()
     return value
   } catch (error) { files = old; throw error }
@@ -296,15 +338,25 @@ function readDocument({ from, over }, open) {
 
 const actions = {
   async start({ module, token }) {
-    wasm = (await WebAssembly.instantiate(module, { host })).exports
+    let readsFiles = true
+    try { cut(new Blob(['a']), 0, 1) } catch { readsFiles = false }
+    ranges = !readsFiles && !!WebAssembly.Suspending && !!WebAssembly.promising
+    const imports = ranges ? { ...host, read: new WebAssembly.Suspending(readRange) } : host
+    const api = (await WebAssembly.instantiate(module, { host: imports })).exports
+    wasm = ranges ? { ...api } : api
+    if (ranges) {
+      for (const key of ['open', 'open_drawing', 'open_svg', 'open_library', 'ask', 'draw', 'draw_draft', 'plan_images', 'image_job', 'save', 'thumbnail', 'preview', 'image', 'export', 'play_picture', 'share', 'share_load', 'save_shared', 'script', 'switch_tab', 'open_design']) {
+        if (api[key]) wasm[key] = WebAssembly.promising(api[key])
+      }
+    }
     give(encoder.encode(token))
     result(wasm.start())
-    try { cut(new Blob(['a']), 0, 1) } catch { return { readsFiles: false } }
+    if (!readsFiles) return { readsFiles, ranges }
   },
   font({ data }) { give(new Uint8Array(data)); result(wasm.font()); told = false; return { changed: true } },
   /** Put the document in sight away as tab `from` and show the one of tab `to`, or an empty one. */
-  switch_tab({ from, to }) {
-    result(wasm.switch_tab(from, to))
+  async switch_tab({ from, to }) {
+    result(await wasm.switch_tab(from, to))
     parked.set(from, files)
     files = parked.get(to) ?? []
     parked.delete(to)
@@ -312,92 +364,93 @@ const actions = {
   },
   close_tab({ key }) { result(wasm.close_tab(key)); parked.delete(key) },
   blank() { result(wasm.blank()); files = []; reset() },
-  open_svg({ from, name }) {
+  async open_svg({ from, name }) {
     give(encoder.encode(name))
-    readDocument({ from }, size => opened(wasm.open_svg(size)))
+    await readDocument({ from }, async size => opened(await wasm.open_svg(size)))
     files = []
   },
   /** Open a file of another program. Gives what could not be kept. */
-  open_drawing({ from, name }) {
+  async open_drawing({ from, name }) {
     give(encoder.encode(name))
-    const lost = readDocument({ from }, size => JSON.parse(decoder.decode(opened(wasm.open_drawing(size)))))
+    const lost = await readDocument({ from }, async size => JSON.parse(decoder.decode(opened(await wasm.open_drawing(size)))))
     files = []
     return lost
   },
   /** Open a document of the first Inkplane. */
-  open_design({ document }) { give(encoder.encode(document)); opened(wasm.open_design()); files = []; reset() },
+  async open_design({ document }) { give(encoder.encode(document)); opened(await wasm.open_design()); files = []; reset() },
   /** Open a file. `over` holds only what changed since `from`. */
-  open(source) { readDocument(source, (size, base) => opened(wasm.open(size, base))) },
+  async open(source) { await readDocument(source, async (size, base) => opened(await wasm.open(size, base))) },
   /** Read from this copy of the file that is open, which stays as it is when the one on disk changes. */
   own({ from }) {
     const now = files.at(-1)
     if (now?.size === from.size && now.name === from.name && now.lastModified === from.lastModified) files = [...files.slice(0, -1), from]
   },
-  save({ thumbnail, light }) {
+  async save({ thumbnail, light }) {
     saved = []
     give(new Uint8Array(thumbnail ?? 0))
-    result(wasm.save(light ? 1 : 0))
+    result(await wasm.save(light ? 1 : 0))
     const parts = saved
     saved = []
     return new Blob(parts, { type: 'application/zip' })
   },
   /** Open a library from a file or a document of the first Inkplane. */
-  open_library({ name, from, document }) {
+  async open_library({ name, from, document }) {
     give(encoder.encode(from ? name : name + '\n' + document))
     if (from) books.push(from)
-    opened(wasm.open_library(books.length + 1, from?.size ?? 0, 0))
+    opened(await wasm.open_library(books.length + 1, from?.size ?? 0, 0))
   },
   close_library({ name }) { give(encoder.encode(name)); result(wasm.close_library()) },
-  thumbnail({ id, side, library }) { give(encoder.encode(library ? id + '\n' + library : id)); return new Blob([result(wasm.thumbnail(side)).slice()], { type: 'image/png' }) },
+  async thumbnail({ id, side, library }) { give(encoder.encode(library ? id + '\n' + library : id)); return new Blob([result(await wasm.thumbnail(side)).slice()], { type: 'image/png' }) },
   /** What a design of the first Inkplane looks like. */
-  preview({ document, side }) { give(encoder.encode(document)); return new Blob([result(wasm.preview(side)).slice()], { type: 'image/png' }) },
-  image({ hash }) { give(encoder.encode(hash)); return new Blob([result(wasm.image()).slice()]) },
+  async preview({ document, side }) { give(encoder.encode(document)); return new Blob([result(await wasm.preview(side)).slice()], { type: 'image/png' }) },
+  async image({ hash }) { give(encoder.encode(hash)); return new Blob([result(await wasm.image()).slice()]) },
   take_image({ data }) { give(new Uint8Array(data)); return JSON.parse(decoder.decode(result(wasm.take_image()))) },
-  export({ args }) { give(encoder.encode(JSON.stringify(args))); return result(wasm.export()).slice().buffer },
-  play_picture({ layer, zoom, t, seconds = -1 }) {
-    const data = result(wasm.play_picture(layer, zoom, t, seconds)), [width, height] = new Uint32Array(data.slice(0, 8).buffer)
+  async export({ args }) { give(encoder.encode(JSON.stringify(args))); return result(await wasm.export()).slice().buffer },
+  async play_picture({ layer, zoom, t, seconds = -1 }) {
+    const data = result(await wasm.play_picture(layer, zoom, t, seconds)), [width, height] = new Uint32Array(data.slice(0, 8).buffer)
     return { width, height, pixels: data.slice(8).buffer }
   },
   /** One step of sharing, with JSON or bytes. */
-  share({ name, data }) { return sent(step(name, data instanceof Uint8Array ? data : encoder.encode(JSON.stringify(data ?? null)))) },
+  async share({ name, data }) { return sent(await step(name, data instanceof Uint8Array ? data : encoder.encode(JSON.stringify(data ?? null)))) },
   /** Take messages of the room, in their order. */
-  share_receive({ messages }) {
+  async share_receive({ messages }) {
     const all = { note: {}, messages: [] }
     for (const message of messages) {
-      const { note, messages } = sent(step('receive', message))
+      const { note, messages } = sent(await step('receive', message))
       all.note = { ...all.note, ...note, events: [...(all.note.events ?? []), ...note.events] }
       all.messages.push(...messages)
     }
     return all
   },
-  share_load(source) {
-    return readDocument(source, (size, base) => sent(result(wasm.share_load(size, base, source.seq))))
+  async share_load(source) {
+    return readDocument(source, async (size, base) => sent(result(await wasm.share_load(size, base, source.seq))))
   },
   /** The document as the room has it, and the changes the room does not have. */
-  share_keep({ light }) {
-    const pending = step('store').slice()
+  async share_keep({ light }) {
+    const pending = (await step('store')).slice()
     saved = []
-    result(wasm.save_shared(light ? 1 : 0))
+    result(await wasm.save_shared(light ? 1 : 0))
     const file = new Blob(saved, { type: 'application/zip' })
     saved = []
     return { pending, file }
   },
-  share_resume({ pending }) { return sent(step('resume', pending)) },
+  async share_resume({ pending }) { return sent(await step('resume', pending)) },
   /** What a copy of the document needs to make layers that fit into this one. */
-  script_lend() { give(encoder.encode('lend\n')); return decoder.decode(result(wasm.script())) },
+  async script_lend() { give(encoder.encode('lend\n')); return decoder.decode(result(await wasm.script())) },
   /** Take what a script changed in such a copy, as one step. */
-  script_take({ label, changes }) {
+  async script_take({ label, changes }) {
     const head = encoder.encode('take\n' + label.replaceAll('\n', ' ') + '\n'), all = new Uint8Array(head.length + changes.length)
     all.set(head)
     all.set(changes, head.length)
     give(all)
-    return JSON.parse(decoder.decode(result(wasm.script())))
+    return JSON.parse(decoder.decode(result(await wasm.script())))
   },
   memory() { return wasm.memory.buffer.byteLength },
 }
 
 // The page drops its tiles by itself when it asks for another document.
 function reset() {
+  blockSource = blockBytes = undefined
   generation++
   warming = false
   held.clear()
@@ -412,23 +465,23 @@ function look(next) {
   plan()
 }
 
-onmessage = async ({ data }) => {
+onmessage = ({ data }) => serial(async () => {
   if (data.type === 'decoder') return decoderThread(data.port, data.module)
   if (data.type === 'view') { look(data.view); return }
   const { id, name, args } = data
   try {
     const action = actions[name]
-    const value = action ? await action.call(actions, args ?? {}) : ask(name, args)
+    const value = action ? await action.call(actions, args ?? {}) : await ask(name, args)
     const answer = { type: 'answer', id, value }
     if (action ? CHANGES.has(name) : !isRead(name)) {
       answer.fresh = OPENS.has(name)
-      const boxes = ask('damage')
-      answer.state = ask('state')
+      const boxes = await ask('damage')
+      answer.state = await ask('state')
       // Another page: nothing drawn so far can stay.
       if (answer.state.page !== page) { page = answer.state.page; reset(); plan(); answer.fresh = true }
       const space = answer.state.wide ? 'display-p3' : 'srgb', isOther = space !== colorSpace
       if (isOther) { colorSpace = space; brush = null }
-      answer.tiles = repair(isOther ? 'all' : boxes)
+      answer.tiles = await repair(isOther ? 'all' : boxes)
     }
     // After a font the page may add the next one by itself, so it hears of the font first.
     if (name !== 'font') lack()
@@ -439,4 +492,4 @@ onmessage = async ({ data }) => {
     const dead = error instanceof WebAssembly.RuntimeError
     postMessage({ type: 'answer', id, error: dead ? crash || String(error) : error.message, dead })
   }
-}
+})

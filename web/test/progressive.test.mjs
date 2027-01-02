@@ -18,16 +18,16 @@ for (const large of [true, false]) test(`first tiles for a ${large ? 'large' : '
     },
   })
   vm.runInContext('wasm = engine; files = [{size}]; reset(); look({level:1,x0:0,y0:0,x1:1024,y1:512})', worker.inside)
-  queue.shift()()
+  await queue.shift()()
   if (large) {
     assert.deepEqual(calls, ['draft'])
     assert.equal(messages[0].done, 0)
-    queue.shift()()
+    await queue.shift()()
     assert.deepEqual(calls, ['draft', 'draft'])
     assert.equal(messages[1].done, 0)
-    queue.shift()()
+    await queue.shift()()
   }
-  queue.shift()()
+  await queue.shift()()
   assert.deepEqual(calls, large ? ['draft', 'draft', 'full', 'full'] : ['full', 'full'])
   assert.equal(messages.at(-1).done, 1)
   assert.deepEqual(messages.map(m => m.tiles[0].i), large ? [1, 0, 1, 0] : [1, 0])

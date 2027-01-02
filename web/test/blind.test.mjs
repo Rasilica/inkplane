@@ -71,3 +71,61 @@ test('keeping an autosave does not read a second copy of an already transferred 
   await ask('open', { from: await files.pack() })
   assert.equal(await layers(), before)
 })
+
+test('a range-capable worker gets a large file without a whole-file read', async () => {
+  const link = await load('link')
+  const thread = Worker.last
+  const send = thread.postMessage
+  const file = new MemoryFile(['x'], 'large.fig')
+  Object.defineProperty(file, 'size', { value: 408 * 1024 * 1024 })
+  file.arrayBuffer = () => { throw Error('whole file read') }
+  thread.postMessage = function (message, transfer) {
+    if (message.name === 'start') return this.onmessage({ data: { id: message.id, value: { readsFiles: false, ranges: true } } })
+    if (message.name === 'open') {
+      assert.equal(message.args.from, file)
+      return this.onmessage({ data: { id: message.id } })
+    }
+    return send.call(this, message, transfer)
+  }
+  const Original = globalThis.Worker
+  globalThis.Worker = class { constructor() { return thread } }
+  try {
+    await link.startEngine('', null, [])
+    await link.ask('open', { from: file })
+  } finally { thread.postMessage = send; globalThis.Worker = Original }
+})
+
+test('adjacent reads share a bounded slice and a short response never reaches Rust', async () => {
+  const { runInContext } = await import('node:vm')
+  const { inside } = new Worker()
+  const requests = []
+  Object.assign(inside, {
+    MessageChannel, clearTimeout, engine: { memory: new WebAssembly.Memory({ initial: 2 }) },
+    source: new Blob([new Uint8Array(3 << 20).fill(42)]),
+    postMessage({ port, blob }) {
+      requests.push(blob.size)
+      blob.arrayBuffer().then(data => { port.postMessage(requests.length === 1 ? data : data.slice(1)); port.close() })
+    },
+  })
+  const read = runInContext('files = [source]; wasm = engine; readRange', inside)
+  assert.equal(await read(0, 0, 0, 65536), 1)
+  assert.equal(await read(0, 65536, 0, 65536), 1)
+  assert.deepEqual(requests, [512 * 1024])
+  assert.equal(await read(0, 2 << 20, 65536, 65536), 0)
+  assert.equal(new Uint8Array(inside.engine.memory.buffer)[65536], 0)
+})
+
+test('while Rust waits for a slice, a queued command cannot overwrite its input', async () => {
+  const { runInContext } = await import('node:vm')
+  const { inside } = new Worker()
+  const serial = runInContext('ranges = true; serial', inside)
+  const order = []
+  const gate = Promise.withResolvers()
+  const first = serial(async () => { order.push('read'); await gate.promise; order.push('resume') })
+  const second = serial(() => order.push('edit'))
+  await Promise.resolve()
+  assert.deepEqual(order, ['read'])
+  gate.resolve()
+  await Promise.all([first, second])
+  assert.deepEqual(order, ['read', 'resume', 'edit'])
+})

@@ -5,7 +5,7 @@ let worker, decoder, next = 0, waiting = new Map(), parts = null
 // Fonts for characters the others lack, as functions that give them. They are large and rarely needed.
 let spares = [], fills = 0
 // WebKit lets no worker of a page on disk read files. The page reads them first, and nothing may overtake that.
-let isBlind = false, line = Promise.resolve()
+let isBlind = false, ranges = false, line = Promise.resolve()
 // Commands that write text, and characters only the spare fonts may have.
 const WRITES = new Set(['type_text', 'set_text', 'create_node', 'update_node', 'import_design', 'apply_transaction', 'paste_nodes'])
 const RARE = /\p{Script=Han}|\p{Emoji_Presentation}|\ufe0f/u
@@ -19,6 +19,11 @@ export function onState(f) { listeners.add(f); return () => listeners.delete(f) 
 export function onDeath(f) { deaths.add(f) }
 
 function receive({ data }) {
+  if (data.type === 'range') {
+    data.blob.arrayBuffer().then(buffer => data.port.postMessage(buffer, [buffer]),
+      () => data.port.postMessage(null)).finally(() => data.port.close())
+    return
+  }
   if (data.type === 'decoder') {
     decoder?.terminate()
     try {
@@ -65,7 +70,9 @@ export async function startEngine(source, module, fonts) {
   worker.onmessage = receive
   worker.onerror = event => die(event.message || 'worker')
   isBlind = false
-  isBlind = (await ask('start', { module, token: crypto.randomUUID() }))?.readsFiles === false
+  const capabilities = await ask('start', { module, token: crypto.randomUUID() })
+  isBlind = capabilities?.readsFiles === false
+  ranges = !!capabilities?.ranges
   for (const data of fonts) await ask('font', { data })
 }
 
@@ -95,7 +102,7 @@ function fill() {
 export function ask(name, args, transfer = []) {
   if (!worker) return Promise.reject(Error('the engine is not running'))
   // A worker without file access already owns an immutable snapshot of the base.
-  if (isBlind && name === 'own') return Promise.resolve()
+  if (isBlind && name === 'own' && !ranged(args.from)) return Promise.resolve()
   // Fonts that come first give the text its right size.
   if (spares.length && WRITES.has(name) && RARE.test(JSON.stringify(args))) fill()
   const before = fills
@@ -118,8 +125,10 @@ function post(name, args, transfer) {
   })
 }
 
+const ranged = file => ranges && file.size > 24 * 1024 * 1024
+
 async function readFiles(args) {
-  return Promise.all(Object.entries(args ?? {}).filter(([, value]) => value instanceof Blob)
+  return Promise.all(Object.entries(args ?? {}).filter(([, value]) => value instanceof Blob && !ranged(value))
     .map(async ([key, file]) => [key, { data: await file.arrayBuffer(), size: file.size, name: file.name, lastModified: file.lastModified }]))
 }
 
