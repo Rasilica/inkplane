@@ -6,6 +6,7 @@ license = "MIT"
 publish = false
 
 [workspace]
+members = ["vendor/figfile"]
 
 [dependencies]
 inkplane = { path = ".." }
@@ -16,3 +17,6 @@ kiwi = { package = "grafta-kiwi", version = "=0.7.1" }
 schema = { package = "grafta-schema", version = "=0.7.1" }
 base64 = "0.22"
 sha1 = "0.10.7"
+
+[patch.crates-io]
+grafta-figfile = { path = "vendor/figfile" }

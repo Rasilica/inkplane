@@ -3,6 +3,7 @@
 # with the key in the keychain of whoever releases. Nothing is published.
 set -eu
 cd "$(dirname "$0")/.."
+node desktop/privacy.mjs
 version=$(plutil -extract CFBundleShortVersionString raw desktop/Info.plist)
 test "$version" = "$(plutil -extract CFBundleVersion raw desktop/Info.plist)" || { echo 'The two versions in desktop/Info.plist differ.' >&2; exit 1; }
 sparkle=$(sh desktop/sparkle.sh)

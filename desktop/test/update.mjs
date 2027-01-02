@@ -8,7 +8,7 @@ import { createServer } from 'node:http'
 import { homedir, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 
-const ID = 'dev.inkplane.update-test', IMAGE = 'Inkplane-2.0.dmg', built = 'target/desktop/Inkplane.app'
+const ID = 'dev.inkplane.update-test', IMAGE = 'Inkplane-0.4.2.dmg', built = 'target/desktop/Inkplane.app'
 const text = (...command) => run(command[0], command.slice(1), { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const pause = seconds => new Promise(done => setTimeout(done, seconds * 1000))
 const until = async (what, holds, seconds = 60) => { for (let i = 0; i < seconds * 4; i++) { if (holds()) return; await pause(.25) } throw Error(`waited in vain: ${what}`) }
@@ -28,7 +28,7 @@ const version = () => text('plutil', '-extract', 'CFBundleVersion', 'raw', join(
 /** The built app as another version, with an address and a key of this test. */
 function make(at, number, feed, key) {
   rmSync(at, { recursive: true, force: true })
-  run('ditto', [built, at])
+  run('ditto', [number === '0.4.1' ? process.env.INKPLANE_PREVIOUS_APP ?? built : built, at])
   const plist = join(at, 'Contents/Info.plist')
   for (const [name, value] of Object.entries({ CFBundleIdentifier: ID, CFBundleName: 'Inkplane Update Test', CFBundleDisplayName: 'Inkplane Update Test', CFBundleVersion: number, CFBundleShortVersionString: number, SUPublicEDKey: key })) run('plutil', ['-replace', name, '-string', value, plist])
   try { run('plutil', ['-remove', 'SUFeedURL', plist], { stdio: 'ignore' }) } catch { /* a local build has none */ }
@@ -60,7 +60,7 @@ const address = `http://127.0.0.1:${server.address().port}/`, feed = address + '
 function offer(name, key) {
   const at = join(root, name), stage = join(root, name + '-image')
   mkdirSync(at); mkdirSync(stage)
-  make(join(stage, 'Inkplane Update Test.app'), '2.0', feed, key.open)
+  make(join(stage, 'Inkplane Update Test.app'), '0.4.2', feed, key.open)
   symlinkSync('/Applications', join(stage, 'Applications'))
   run('hdiutil', ['create', '-quiet', '-fs', 'HFS+', '-volname', 'Inkplane Update Test', '-srcfolder', stage, '-format', 'UDZO', join(at, IMAGE)], { stdio: 'ignore' })
   run(join(sparkle, 'bin/generate_appcast'), ['--ed-key-file', key.secret, '--maximum-deltas', '0', '--download-url-prefix', address, at], { stdio: 'pipe' })
@@ -72,7 +72,7 @@ try {
   const good = offer('good', ours), bad = offer('bad', theirs)
   forget()
 
-  make(app, '1.0', feed, ours.open)
+  make(app, '0.4.1', feed, ours.open)
   const mixed = join(root, 'mixed')
   mkdirSync(mixed)
   copyFileSync(join(good, 'appcast.xml'), join(mixed, 'appcast.xml'))
@@ -87,7 +87,7 @@ try {
     await pause(8)
     await quit()
     await pause(3)
-    assert.deepEqual([version(), asked.at(-1).path], ['1.0', last], what)
+    assert.deepEqual([version(), asked.at(-1).path], ['0.4.1', last], what)
     console.log(what + ': refused')
   }
 
@@ -97,9 +97,9 @@ try {
   run('open', ['-g', app])
   await until('the new version is fetched', () => asked.some(one => one.path === IMAGE))
   await pause(8)
-  assert.equal(version(), '1.0', 'nothing is replaced while it runs')
+  assert.equal(version(), '0.4.1', 'nothing is replaced while it runs')
   await quit()
-  await until('the app is replaced', () => version() === '2.0')
+  await until('the app is replaced', () => version() === '0.4.2')
   run('codesign', ['--verify', '--deep', '--strict', app])
   await pause(1)
   assert.equal(apps(), 0, 'it stays closed')
@@ -108,7 +108,7 @@ try {
   await pause(3)
   assert.equal(apps(), 1, 'and it stays open')
   await quit()
-  console.log('signed by us: 1.0 became 2.0 and opens;', asked[0].agent)
+  console.log('signed by us: 0.4.1 became 0.4.2 and opens;', asked[0].agent)
 } finally {
   if (apps()) apps('one.forceTerminate')
   server.close()

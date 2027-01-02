@@ -1,0 +1,22 @@
+# grafta-design/grafta bb6f33aa67cd10d90ab1e96fec6afe62ccc95391
+# Local changes: upgrade ZIP and ruzstd, enable only stored/deflated ZIP entries.
+[package]
+name = "grafta-figfile"
+version = "0.7.1"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "figfile"
+
+[dependencies]
+kiwi = { package = "grafta-kiwi", version = "=0.7.1" }
+schema = { package = "grafta-schema", version = "=0.7.1" }
+flate2 = "1"
+ruzstd = "0.9.1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+thiserror = "2"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zstd = "0.13"
