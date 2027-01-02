@@ -148,7 +148,7 @@ impl ImageCache {
         } else if let Some(recipe) = recipe {
             make(&recipe, layer, level, adjust, self.profile).map(Arc::new)
         } else {
-            self.encoded(images, hash, false).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile)).map(Arc::new)
+            self.encoded(images, hash, false).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile, MAX_PIXELS)).map(Arc::new)
         };
         self.insert(key, picture.clone());
         picture
@@ -187,10 +187,8 @@ impl ImageCache {
     pub(crate) fn decode_job(data: &[u8]) -> Option<Vec<u8>> {
         let [level, wide, bytes @ ..] = data else { return None };
         if *level > 12 { return None; }
-        let [w, h] = dimensions(bytes)?;
-        if w * h > 2_000_000 { return None; }
         let profile = if *wide == 1 { Profile::DisplayP3 } else { Profile::Srgb };
-        Some(decode(bytes, *level, None, profile)?.pixmap.data_as_u8_slice().to_vec())
+        Some(decode(bytes, *level, None, profile, 2_000_000)?.pixmap.data_as_u8_slice().to_vec())
     }
 
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -220,23 +218,28 @@ impl ImageCache {
 }
 
 pub fn dimensions(bytes: &[u8]) -> Option<[u32; 2]> {
-    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
-    let (w, h) = reader.into_dimensions().ok()?;
-    (w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS).then_some([w, h])
+    let (w, h) = checked_decoder(bytes, MAX_PIXELS)?.dimensions();
+    Some([w, h])
 }
 
-fn decode(bytes: &[u8], level: u8, adjust: Option<Adjust>, profile: Profile) -> Option<Picture> {
-    let size = dimensions(bytes)?;
+fn checked_decoder(bytes: &[u8], max_pixels: u64) -> Option<impl ImageDecoder + '_> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let decoder = reader.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    (w > 0 && h > 0 && u64::from(w) * u64::from(h) <= max_pixels).then_some(decoder)
+}
+
+fn decode(bytes: &[u8], level: u8, adjust: Option<Adjust>, profile: Profile, max_pixels: u64) -> Option<Picture> {
+    let mut decoder = checked_decoder(bytes, max_pixels)?;
+    let (w, h) = decoder.dimensions();
     let mut limits = image::Limits::default();
     limits.max_alloc = Some(MAX_PIXELS * 4);
-    let mut decoder = reader.into_decoder().ok()?;
     decoder.set_limits(limits).ok()?;
     let shift = Shift::new(decoder.icc_profile().ok().flatten().as_deref(), profile);
     let decoded = image::DynamicImage::from_decoder(decoder).ok()?;
     // Pictures wider than the renderer's coordinates are always reduced.
     let mut level = level;
-    while size[0].max(size[1]) >> level > 16_000 {
+    while w.max(h) >> level > 16_000 {
         level += 1;
     }
     // Reduce RGB before allocating an alpha channel for the entire source.
@@ -423,7 +426,7 @@ mod tests {
             rgb.write_to(&mut a, image::ImageFormat::Png).unwrap();
             rgba.write_to(&mut b, image::ImageFormat::Png).unwrap();
             for level in 0..=4 {
-                let read = |bytes: &[u8]| decode(bytes, level, None, Profile::Srgb).unwrap().pixmap;
+                let read = |bytes: &[u8]| decode(bytes, level, None, Profile::Srgb, MAX_PIXELS).unwrap().pixmap;
                 let (actual, expected) = (read(a.get_ref()), read(b.get_ref()));
                 assert_eq!(actual.width(), expected.width());
                 assert_eq!(actual.height(), expected.height());
@@ -453,8 +456,22 @@ mod tests {
     }
 
     #[test]
+    fn helper_checks_original_png_size_before_reduction() {
+        for width in [2000, 2001] {
+            let mut data = std::io::Cursor::new(Vec::new());
+            image::RgbImage::new(width, 1000).write_to(&mut data, image::ImageFormat::Png).unwrap();
+            let mut job = vec![4, 0];
+            job.extend_from_slice(data.get_ref());
+            assert_eq!(ImageCache::decode_job(&job).is_some(), width == 2000);
+            assert!(decode(data.get_ref(), 4, None, Profile::Srgb, MAX_PIXELS).is_some());
+            job.truncate(job.len() / 2);
+            assert!(ImageCache::decode_job(&job).is_none());
+        }
+    }
+
+    #[test]
     fn damaged_pictures_are_reported_as_missing() {
         assert!(dimensions(b"not a picture").is_none());
-        assert!(decode(b"\x89PNG\r\n\x1a\nbroken", 0, None, Profile::Srgb).is_none());
+        assert!(decode(b"\x89PNG\r\n\x1a\nbroken", 0, None, Profile::Srgb, MAX_PIXELS).is_none());
     }
 }
