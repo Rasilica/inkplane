@@ -184,7 +184,9 @@ fn unpacked(data: Vec<u8>) -> Result<Vec<u8>> {
     if !data.starts_with(&[0x1f, 0x8b]) {
         return Ok(data);
     }
-    let mut out = Vec::new();
+    // Gzip ISIZE is only a hint. Bound it and leave room for the EOF probe.
+    let hint = data.last_chunk::<4>().map_or(0, |n| u32::from_le_bytes(*n) as usize);
+    let mut out = Vec::with_capacity(hint.min(16 << 20).min(data.len().saturating_mul(8)) + 1);
     let mut reader = flate2::read::GzDecoder::new(&data[..]).take(MAX_FONT + 1);
     reader.read_to_end(&mut out).map_err(|_| "the font is damaged")?;
     if out.len() as u64 > MAX_FONT { Err("the font is too large".into()) } else { Ok(out) }

@@ -639,3 +639,17 @@ fn a_model_in_the_window_learns_what_it_can_ask_for() {
     // A window has no open transactions.
     assert!(one("begin_transaction").is_none() && !all.to_string().contains("open transaction"));
 }
+
+#[test]
+fn packed_font_does_not_keep_a_doubled_buffer() {
+    use std::io::Write as _;
+    let font = include_bytes!("../../assets/fonts/NotoSansKR.ttf");
+    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    packed.write_all(font).unwrap();
+    let mut bytes = packed.finish().unwrap();
+    let out = super::unpacked(bytes.clone()).unwrap();
+    assert_eq!(out.as_slice(), font);
+    assert!(out.capacity() <= out.len() + 1, "capacity {}", out.capacity());
+    bytes.last_chunk_mut::<4>().unwrap().fill(255);
+    assert!(super::unpacked(bytes).is_err());
+}

@@ -926,6 +926,7 @@ dependencies = [
  "kurbo",
  "linesweeper",
  "parley",
+ "png",
  "pulldown-cmark",
  "resvg",
  "roxmltree",

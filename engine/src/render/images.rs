@@ -265,19 +265,26 @@ fn decode(bytes: &[u8], level: u8, adjust: Option<Adjust>, profile: Profile, max
     limits.max_alloc = Some(MAX_PIXELS * 4);
     decoder.set_limits(limits).ok()?;
     let shift = Shift::new(decoder.icc_profile().ok().flatten().as_deref(), profile);
-    let decoded = image::DynamicImage::from_decoder(decoder).ok()?;
+
     // Pictures wider than the renderer's coordinates are always reduced.
     let mut level = level;
     while w.max(h) >> level > 16_000 {
         level += 1;
     }
     // Reduce RGB before allocating an alpha channel for the entire source.
-    let mut picture = match decoded {
-        image::DynamicImage::ImageRgb8(rgb) if level > 0 => {
-            level -= 1;
-            halve::<3>(&rgb, rgb.dimensions())
+    let mut picture = if level > 0 && bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+        && let Some(half) = reduced_png(bytes, (w, h))
+    {
+        level -= 1;
+        half
+    } else {
+        match image::DynamicImage::from_decoder(decoder).ok()? {
+            image::DynamicImage::ImageRgb8(rgb) if level > 0 => {
+                level -= 1;
+                halve::<3>(&rgb, rgb.dimensions())
+            }
+            other => other.into_rgba8(),
         }
-        other => other.into_rgba8(),
     };
     for _ in 0..level {
         if picture.width() <= 1 && picture.height() <= 1 {
@@ -330,11 +337,49 @@ fn form(picture: &Picture) -> Picture {
     Picture { pixmap: Arc::new(pixmap) }
 }
 
+// The decoder worker needs only two source rows, even for a multi-megapixel PNG.
+fn reduced_png(bytes: &[u8], (w, h): (u32, u32)) -> Option<image::RgbaImage> {
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().ok()?;
+    let info = reader.info();
+    if info.size() != (w, h) || info.interlaced || info.animation_control.is_some() {
+        return None;
+    }
+    let channels = match reader.output_color_type() {
+        (png::ColorType::Rgb, png::BitDepth::Eight) => 3,
+        (png::ColorType::Rgba, png::BitDepth::Eight) => 4,
+        _ => return None,
+    };
+    let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    let stride = w as usize * channels;
+    let mut rows = vec![0; stride * 2];
+    for y in (0..h).step_by(2) {
+        reader.read_row(&mut rows[..stride]).ok()??;
+        let height = (h - y).min(2);
+        if height == 2 { reader.read_row(&mut rows[stride..]).ok()??; }
+        let pair = &rows[..height as usize * stride];
+        match channels {
+            3 => halve_into::<3>(pair, (w, height), &mut out),
+            _ => halve_into::<4>(pair, (w, height), &mut out),
+        }
+    }
+    reader.finish().ok()?;
+    image::RgbaImage::from_raw(nw, nh, out)
+}
+
 /// Average blocks of two by two pixels, weighted by opacity.
 fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
-    let pixels = from.as_chunks::<N>().0;
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    halve_into::<N>(from, (w, h), &mut out);
+    image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel")
+}
+
+fn halve_into<const N: usize>(from: &[u8], (w, h): (u32, u32), out: &mut Vec<u8>) {
+    let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
+    let pixels = from.as_chunks::<N>().0;
     let average = |block: [[u8; N]; 4]| {
         let opacity = |p: &[u8; N]| u32::from(p.get(3).copied().unwrap_or(255));
         let alpha: u32 = block.iter().map(opacity).sum();
@@ -358,7 +403,7 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
                 out.extend_from_slice(&average([a[0], a[1], b[0], b[1]]));
             }
         }
-        return image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel");
+        return;
     }
     for y in 0..nh {
         let top = y * 2 * w;
@@ -371,7 +416,6 @@ fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
             out.extend_from_slice(&average(block));
         }
     }
-    image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel")
 }
 
 #[cfg(test)]
@@ -472,6 +516,20 @@ mod tests {
                 };
                 assert_eq!(pixel.0, [channel(0), channel(1), channel(2), 255]);
             }
+        }
+    }
+
+    #[test]
+    fn reduced_png_reads_pairs_with_odd_edges_and_alpha() {
+        for (w, h) in [(1, 1), (17, 12), (32, 15), (257, 255)] {
+            let raw = image::RgbaImage::from_fn(w, h, |x, y| {
+                image::Rgba([x as u8, y as u8, 90, (x * 37 + y * 53) as u8])
+            });
+            let mut data = std::io::Cursor::new(Vec::new());
+            raw.write_to(&mut data, image::ImageFormat::Png).unwrap();
+            let bytes = data.get_ref();
+            assert_eq!(reduced_png(bytes, (w, h)).unwrap(), halve::<4>(&raw, (w, h)));
+            assert!(reduced_png(&bytes[..bytes.len() / 2], (w, h)).is_none());
         }
     }
 
