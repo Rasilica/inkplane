@@ -15,10 +15,18 @@ const PAPER: Rgba = Rgba([0.118, 0.118, 0.118, 1.0]);
 impl Desk {
     /// The part of the page that begins at `x`, `y`, at `zoom` pixels for each unit.
     pub fn picture(&mut self, zoom: f64, x: f64, y: f64, width: u16, height: u16) -> Pixmap {
+        self.page_pixels(zoom, x, y, width, height, false)
+    }
+
+    pub(crate) fn page_pixels(&mut self, zoom: f64, x: f64, y: f64, width: u16, height: u16, draft: bool) -> Pixmap {
         let page = self.session.page;
         let ed = &mut self.session.ed;
         let paper = ed.doc.get(page).and_then(|n| n.extra.page.as_ref()).map_or(PAPER, |p| p.background);
         let shot = Shot { view: Affine::scale(zoom) * Affine::translate((-x, -y)), width, height, background: Some(Rgba([paper.0[0], paper.0[1], paper.0[2], 1.0])) };
+        if draft {
+            // Missing pictures in the preview must never enter the document cache.
+            return render::Renderer::default().render(&ed.doc, &mut ed.scene, &render::NoImages, &[page], shot);
+        }
         self.session.renderer.render(&ed.doc, &mut ed.scene, &*ed.origin, &[page], shot)
     }
 

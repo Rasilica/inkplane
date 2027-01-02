@@ -331,6 +331,15 @@ pub extern "C" fn draw(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> i3
     })
 }
 
+/// A first pass over text and shapes without opening embedded pictures.
+#[unsafe(no_mangle)]
+pub extern "C" fn draw_draft(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> i32 {
+    run(|desk, _| {
+        let picture = desk.page_pixels(zoom, x, y, width.min(4096) as u16, height.min(4096) as u16, true);
+        Ok(picture.data_as_u8_slice().to_vec())
+    })
+}
+
 /// Pixels around a part of the page that have to be drawn along with it.
 #[unsafe(no_mangle)]
 pub extern "C" fn margin(zoom: f64, x: f64, y: f64, width: u32, height: u32) -> f64 {

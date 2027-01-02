@@ -6,6 +6,8 @@ const BLOCK = 4
 const SLICE = 10
 // A new zoom level is drawn once the zoom has rested this long, unless nothing is shown yet.
 const REST = 70
+// Avoid a second pass for small documents.
+const DRAFT_BYTES = 64 * 1024 * 1024
 
 let wasm, files = [], crash = '', saved = []
 // Whether the page knows that a character is in none of its fonts.
@@ -61,14 +63,14 @@ function lack() {
 // Tiles the page holds, by key. The oldest come first.
 const held = new Map()
 let page = '', view = null, wanted = [], level = 0, restless = 0, pumping = false
-let brush, brushInk
+let brush, brushInk, drafting = false
 // What the numbers of the document's colors mean, as a canvas calls it.
 let colorSpace = 'srgb'
 
 function key(level, i, j) { return level + '/' + i + '/' + j }
 
-function paint(x, y, width, height) {
-  result(wasm.draw(level, x / level, y / level, width, height))
+function paint(x, y, width, height, draw = wasm.draw) {
+  result(draw(level, x / level, y / level, width, height))
   const pixels = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, wasm.out() >>> 0, width * height * 4).slice(), width, height, { colorSpace })
   if (!brush || brush.width !== width || brush.height !== height) {
     brush = new OffscreenCanvas(width, height)
@@ -84,6 +86,7 @@ function visible(i, j) {
 
 function plan() {
   if (!view || !level) return
+  drafting = !held.size && files.some(file => file.size >= DRAFT_BYTES) && !!wasm.draw_draft
   const middle = [(view.x0 + view.x1) / 2 / TILE - .5, (view.y0 + view.y1) / 2 / TILE - .5]
   wanted = []
   for (let j = Math.floor(view.y0 / TILE); j * TILE < view.y1; j++)
@@ -104,15 +107,17 @@ function pump() {
     const tiles = [], shift = []
     while (wanted.length && performance.now() - start < SLICE) {
       const { i, j, w, h, part } = block()
-      const bitmap = paint(i * TILE, j * TILE, w * TILE, h * TILE)
+      const bitmap = paint(i * TILE, j * TILE, w * TILE, h * TILE, drafting ? wasm.draw_draft : wasm.draw)
       shift.push(bitmap)
       for (const [x, y] of part) {
         const name = key(level, x, y)
         tiles.push({ level, i: x, j: y, x: (i - x) * TILE, y: (j - y) * TILE, bitmap })
         held.delete(name)
-        held.set(name, true)
+        held.set(name, !drafting)
       }
     }
+    // Draft tiles remain dirty. Yield to the window before decoding the full pictures.
+    if (drafting && !wanted.length && tiles.length) plan()
     lack()
     if (tiles.length) postMessage({ type: 'tiles', tiles, drop: evict(), done: wanted.length ? 0 : level }, shift)
     if (wanted.length) pump()
