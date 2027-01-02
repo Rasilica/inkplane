@@ -165,3 +165,12 @@ aside .row.boards button[data-icon]{flex:0 0 31px;padding:0 6px}
 #typeActions{flex-wrap:wrap}
 #typeActions button{flex:auto;font-size:12px}
 #flow label:has(input[type=checkbox]),#glassRow label:has(input[type=checkbox]){height:auto;min-height:33px;white-space:normal;padding-block:5px}
+#assetBox{width:min(780px,94vw);max-height:90vh}
+#assetBox pre{white-space:pre-wrap}
+#assetBox .row{flex-wrap:wrap}
+#assetSearch{flex:1;min-width:135px}
+#assetGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:8px;margin:16px 0}
+#assetGrid button{display:grid;height:auto;white-space:normal;padding:8px;gap:5px;font-size:12px}
+#assetGrid canvas{width:100%;height:100px;object-fit:contain}
+#assetCount{text-align:center;flex:1}
+#assetBox details{margin-top:12px;font-size:12px}

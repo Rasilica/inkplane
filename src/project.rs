@@ -196,7 +196,11 @@ impl Project {
 
     pub fn destination(&self, index: usize, x: f64, y: f64) -> Option<usize> {
         let frame = self.frames.get(index)?;
-        let target = match frame.doc.layers[frame.hit(x, y)?].jump {
+        self.jump_target(index, frame.doc.layers[frame.hit(x, y)?].jump)
+    }
+
+    pub(super) fn jump_target(&self, index: usize, jump: Jump) -> Option<usize> {
+        let target = match jump {
             Jump::Frame1 => 0,
             Jump::Frame2 => 1,
             Jump::Frame3 => 2,

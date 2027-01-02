@@ -1,6 +1,9 @@
 let draft=[],editing=false,rampLayer=-1
 const fields={pinX:"start",pinY:"start",rotation:0,opacity:100,shadow:0,blur:0,font:'',tracking:0,leading:120,alignText:'',mask:''}
 const glassPresets={
+ opal:{blur:7,refraction:76,highlight:94,tint:28,lightAngle:205,dispersion:54,magnification:105,saturation:142},
+ prism:{blur:0,refraction:97,highlight:86,tint:3,lightAngle:325,dispersion:100,magnification:118,saturation:168},
+ ice:{blur:15,refraction:62,highlight:98,tint:16,lightAngle:260,dispersion:12,magnification:102,saturation:68},
  liquid:{blur:0,refraction:88,highlight:92,tint:6,lightAngle:235,dispersion:42,magnification:108,saturation:132},
  clear:{blur:2,refraction:40,highlight:60,tint:8},
  frost:{blur:18,refraction:20,highlight:45,tint:24},
@@ -8,7 +11,8 @@ const glassPresets={
  crystal:{blur:0,refraction:100,highlight:95,tint:7,lightAngle:300,dispersion:85},
  loupe:{blur:0,tint:0,highlight:0,refraction:0,magnification:150},
  lens:{blur:0,refraction:100,highlight:95,tint:7,lightAngle:300,dispersion:85,magnification:145},
- vibrant:{blur:12,refraction:32,highlight:68,tint:10,saturation:165}
+ vibrant:{blur:12,refraction:32,highlight:68,tint:10,saturation:165},
+ panel:{blur:8,refraction:70,highlight:80,tint:18,lightAngle:235,dispersion:16,magnification:104,saturation:150}
 }
 const borderDefault={color:'#ffffff',width:2,opacity:80,align:'inside'}
 const innerDefault={color:'#10203a',opacity:35,x:0,y:4,blur:8,spread:0}
@@ -235,6 +239,7 @@ function syncDesign(l,items){
  $('pins').hidden=!l||!!doc.layout
  $('effects').hidden=!l
  syncMaterial(l)
+ syncBatchMask(items)
  $('gradientRow').hidden=!!l?.image
  $('vector').hidden=l?.kind!=='path'||!!l.boolean||!!(s.rotation||s.flipX||s.flipY)
  $('recombine').hidden=!l?.boolean
@@ -247,6 +252,22 @@ function syncDesign(l,items){
  $('blend').value=s.blend??''
  syncGradient(l)
  for(const key of ['flipX','flipY'])$(key).setAttribute('aria-pressed',!!s[key])
+}
+function syncBatchMask(items){
+ const show=items.length>1&&items.every(a=>a.image&&!a.hidden&&!a.link)
+ $('batchMask').hidden=!show
+ if(!show)return
+ const first=items[0].style?.mask||''
+ $('batchMaskShape').value=items.every(a=>(a.style?.mask||'')===first)?first:'mixed'
+}
+$('batchMaskShape').onchange=()=>{
+ const mask=$('batchMaskShape').value
+ if(mask==='mixed')return
+ const effects=[...selection].map(i=>{
+  const l=doc.layers[i]
+  return [i,l.color,l.stroke||0,{...l.style,mask}]
+ })
+ if(effects.length>1&&effects.every(([i])=>doc.layers[i].image))apply({effects})
 }
 function styleChange(key,val){
  const l=pick()
@@ -489,6 +510,13 @@ function editNode(k){
  syncAnchors()
 }
 nodeInputs.forEach((id,k)=>$(id).onchange=()=>editNode(k))
+$('reversePath').onclick=()=>{
+ if($('vector').hidden||drag||draft.length)return
+ const points=pick().points,index=anchorMenu.selectedIndex
+ patch({points:points.map(([x,y,u,v])=>[x,y,-u,-v]).reverse()})
+ anchorMenu.selectedIndex=points.length-1-index
+ syncAnchors()
+}
 function editAnchor(action){
  const l=pick(),i=anchorMenu.selectedIndex
  if($('vector').hidden||i<0||drag||draft.length)return

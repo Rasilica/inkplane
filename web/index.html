@@ -29,7 +29,7 @@
   <small id="autosave" role="status"></small>
   <div class="row boards"><button id="svgIn">SVG 열기</button><button id="svgOut">SVG 저장</button></div>
   <input id="svgFile" type="file" accept=".svg" hidden>
-  <div class="row boards"><button id="templates">템플릿</button><a id="language" href="?lang=en" target="_blank" rel="noopener">English ↗</a></div>
+  <div class="row boards"><button id="assetOpen">에셋</button><button id="templates">템플릿</button><a id="language" href="?lang=en" target="_blank" rel="noopener">English ↗</a></div>
   <div class="row boards"><button id="collab" data-icon="people">협업</button><button id="plugins" data-icon="plugin">플러그인</button></div>
   <footer><button id="example" data-icon="sample">예제 열기</button><button id="help" title="단축키 (?)" data-icon="help"></button></footer>
  </aside>
@@ -60,9 +60,11 @@
   <section hidden id="vector"><button id="nodes" aria-pressed="false">점과 핸들 편집</button>
    <label>기준점<select id="anchorIndex"></select></label>
    <div class="grid"><label>X<input id="nodeX" type="number" step="any"></label><label>Y<input id="nodeY" type="number" step="any"></label><label>ΔX<input id="nodeDX" type="number" step="any"></label><label>ΔY<input id="nodeDY" type="number" step="any"></label></div>
+   <button id="reversePath">경로 방향 뒤집기</button>
    <button id="splitEdge">다음 직선에 점 추가</button>
    <div class="row"><button id="smoothNode">부드럽게</button><button id="removeNode">점 삭제</button></div>
   </section>
+  <section hidden id="batchMask"><label for="batchMaskShape">선택한 이미지 마스크</label><select id="batchMaskShape"><option value="">마스크 없음</option><option value="ellipse">타원</option><option value="diamond">마름모</option><option value="hexagon">육각형</option><option value="mixed" disabled>여러 값</option></select></section>
   <section hidden id="crop">
    <h2>이미지 크롭</h2>
    <label>확대율 (%)<input id="cropZoom" type="number" min="100" max="500"></label>
@@ -106,7 +108,7 @@
     <select id="mask" aria-label="마스크"><option value="">마스크 없음</option><option value="ellipse">타원</option><option value="diamond">마름모</option><option value="hexagon">육각형</option></select>
     <label id="radiusRow" for="radius">모서리 반경<input type="number" id="radius" min="0" max="8192" step="1"></label>
    </div>
-   <div id="glassRow"><label for="glassPreset">유리<select id="glassPreset" aria-controls="glassFields"><option value="off">끔</option><option value="clear">투명</option><option value="frost">반투명</option><option value="smoke">스모크</option><option value="liquid">리퀴드</option><option value="crystal">크리스털</option><option value="loupe">선명한 확대경</option><option value="lens">확대경</option><option value="vibrant">선명하게</option><option value="custom" disabled>사용자 지정</option></select></label>
+   <div id="glassRow"><label for="glassPreset">유리<select id="glassPreset" aria-controls="glassFields"><option value="off">끔</option><option value="clear">투명</option><option value="frost">반투명</option><option value="smoke">스모크</option><option value="liquid">리퀴드</option><option value="panel">리퀴드 패널</option><option value="opal">오팔</option><option value="prism">프리즘</option><option value="ice">얼음</option><option value="crystal">크리스털</option><option value="loupe">선명한 확대경</option><option value="lens">확대경</option><option value="vibrant">선명하게</option><option value="custom" disabled>사용자 지정</option></select></label>
    <label><input id="glassGPU" type="checkbox" style="width:auto">GPU 미리보기 · 흐림 0</label>
    <div id="glassFields" class="grid">
     <label for="glassBlur">배경 흐림<input type="number" id="glassBlur" min="0" max="64" step="1"></label><label for="glassTint">색 농도 %<input type="number" id="glassTint" min="0" max="100" step="1"></label>
@@ -192,10 +194,19 @@
 <dialog id="player" aria-label="프로토타입">
  <div id="screen" tabindex="-1"></div>
  <div class="row"><button id="back">↩ 뒤로</button><button id="prev">← 이전</button><span id="pageNo"></span><button id="next">다음 →</button>
+ <select id="previewWidth" aria-label="미리보기 너비"><option value="0">원본 크기</option><option>390</option><option>768</option><option>1440</option></select>
  <select id="transition" aria-label="전환 효과"><option value="fade">페이드</option><option value="slide">슬라이드</option><option value="none">즉시</option></select>
  <select id="autoplay" aria-label="자동 넘김"><option value="0">자동 넘김 끔</option><option value="1">1초</option><option value="3">3초</option><option value="5">5초</option></select>
  <button id="stop">닫기</button></div>
 </dialog>
+<dialog id="assetBox" aria-labelledby="assetTitle">
+<form method="dialog"><button>닫기</button></form><h2 id="assetTitle">에셋</h2>
+<div class="row"><input type="search" id="assetSearch" placeholder="에셋 검색" aria-label="에셋 검색" autofocus>
+<select id="assetKind" aria-label="에셋 종류"><option value="">전체</option><option value="ui">UI</option><option value="screen">모바일 화면</option><option value="icon">Lucide</option><option value="token">Tokens</option><option value="mine">내 라이브러리</option></select>
+<select id="assetTheme" aria-label="테마"><option>Indigo</option><option>Forest</option><option>Night</option></select></div>
+<label><input type="checkbox" id="assetApply">선택한 레이어에 토큰 적용</label><div id="assetGrid"></div><div class="row"><button id="assetPrev" aria-label="이전">←</button><output id="assetCount" aria-live="polite"></output><button id="assetNext" aria-label="다음">→</button></div>
+<details><summary>출처 및 라이선스</summary>Inkplane UI &amp; Tokens · v1 · MIT<br>Lucide · 0.468.0 · github.com/lucide-icons/lucide · SVG → Inkplane paths
+<pre>LUCIDE_NOTICE</pre></details></dialog>
 <dialog id="library" aria-labelledby="libraryTitle"><form method="dialog"><button>닫기</button></form>
 <h2 id="libraryTitle">템플릿</h2><div id="gallery"></div></dialog>
 <button id="watch" hidden>보기 전용 · 협업 설정</button>

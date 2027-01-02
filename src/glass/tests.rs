@@ -262,3 +262,10 @@ fn dispersion_splits_grays_and_preserves_alpha_without_invisible_pigment() {
         }
     }
 }
+
+#[test]
+fn transparent_subpixel_has_no_hidden_color() {
+    let row = [255, 32, 16, 1, 0, 0, 0, 0];
+    assert_eq!(super::sample(&row, 2, 1, 0.75, 0.), [0; 4]);
+    assert_eq!(super::sample(&row, 2, 1, 0.25, 0.), [255, 32, 16, 1]);
+}

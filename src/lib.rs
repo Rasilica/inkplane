@@ -487,6 +487,21 @@ impl Document {
             Appearance(input) => self.apply_appearance(input),
             Place(next, positions, size) => Ok(self.place(next, positions, size)),
             Exchange(changes) => Ok(self.exchange(changes)),
+            Append(mut items)
+                if !items.is_empty()
+                    && (items.len() == 1 || self.layout.is_none())
+                    && items.len() <= MAX_LAYERS - n
+                    && items.iter().all(|l| !l.hidden && l.valid_asset()) =>
+            {
+                if items.len() > 1 {
+                    let id = free_groups(layers).next().ok_or("group limit")?;
+                    for item in &mut items {
+                        item.group = Some(id);
+                    }
+                }
+                layers.extend(items);
+                Ok(Delete((n..layers.len()).collect()))
+            }
             Insert(i, l) if i <= n && n < MAX_LAYERS && l.group.is_none() && l.valid() => {
                 layers.insert(i, l);
                 Ok(Remove(i))
@@ -596,6 +611,7 @@ enum Command {
     AddFrame,
     CopyFrame,
     DropFrame,
+    Append(Vec<Layer>),
     Insert(usize, Layer),
     Remove(usize),
     Set(usize, Layer),

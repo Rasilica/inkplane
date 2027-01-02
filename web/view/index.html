@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; worker-src blob:; script-src 'wasm-unsafe-eval' 'sha256-@script-hash@'; style-src 'sha256-@style-hash@'">
+<title>Inkplane · 문서 보기</title>
+<style>html{color-scheme:dark;font:14px system-ui,sans-serif;background:#161719;color:#f7f7f8}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr)}
+[hidden]{display:none!important}
+header,nav,button,select{display:flex;align-items:center;gap:6px}
+header{padding:8px 12px;gap:10px;border-bottom:1px solid #35363b;background:#202125;min-width:0}
+strong{letter-spacing:-.4px;font-size:16px}
+header span{font-size:12px;color:#b6b9c1}
+button,select{font:inherit;color:inherit;cursor:pointer;justify-content:center;min-height:34px;min-width:34px;border:0;border-radius:7px;background:transparent;padding:6px 10px;white-space:nowrap}
+button:hover,select:hover{background:#393b41}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid #9fbfff;outline-offset:-2px}
+#pages{min-width:60px;width:min(30vw,250px);text-overflow:ellipsis;background:#303137}
+nav{margin-left:auto;gap:2px}
+#scale{min-width:65px;text-align:center;font-variant-numeric:tabular-nums}
+#less,#more{font-size:20px;line-height:1}
+#open,dialog button{background:#33353c}
+main{position:relative;display:grid;place-items:center;min-height:0;overflow:hidden;background:radial-gradient(#303138 1px,transparent 1px) 50% 50%/20px 20px}
+canvas{position:absolute;width:100%;height:100%;cursor:grab;touch-action:none}
+canvas:active{cursor:grabbing}
+section{text-align:center;padding:20px}
+h1{margin:14px 0 8px;font-size:clamp(20px,4vw,27px);letter-spacing:-.8px;font-weight:650}
+p{color:#b9bcc7;line-height:1.6;margin:0 0 22px}
+#choose{margin:auto;padding:11px 24px;background:#a7c2ff;color:#121e38;font-weight:650}
+#choose:hover{background:#bfd4ff}
+#status{position:absolute;bottom:16px;left:50%;transform:translateX(-50%);max-width:94%;padding:10px 16px;border:1px solid #464952;border-radius:10px;background:#212328;pointer-events:none;line-height:1.5}
+#status:empty{display:none}
+dialog{background:#202125;border:1px solid #47494e;border-radius:12px;color:inherit;width:min(90vw,680px)}
+dialog::backdrop{background:#0009}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:60dvh;overflow:auto;font-size:12px}
+@media(max-width:670px){header{gap:4px;padding:6px}header span,header strong{display:none}#pages{width:24vw}button{padding:5px 7px}}
+@media(max-width:435px){header{flex-wrap:wrap}#pages{flex:1 1 26vw}nav{margin-left:0}#scale{min-width:48px;font-size:12px}}
+</style>
+<header>
+<strong>Inkplane</strong><span>읽기 전용</span>
+<button id="open" hidden>파일 열기</button><input id="file" type="file" accept=".inkplane,.fig" hidden>
+<select id="pages" aria-label="페이지" hidden></select>
+<nav aria-label="화면 배율" hidden>
+<button id="less" aria-label="축소">−</button><output id="scale"></output><button id="more" aria-label="확대">+</button>
+<button id="fit" title="화면에 맞추기 (0)">맞춤</button>
+</nav>
+<button id="about" aria-label="뷰어와 라이선스 정보" title="뷰어와 라이선스 정보">ⓘ</button>
+</header>
+<main>
+<section id="welcome">
+<svg width="70" height="72" viewBox="0 0 70 72" fill="none" aria-hidden="true">
+<rect x="7" y="14" width="42" height="52" rx="7" stroke="#74809d" stroke-width="2" transform="rotate(-11 7 14)"/>
+<rect x="19" y="7" width="43" height="54" rx="7" fill="#222a3d" stroke="#aac5ff" stroke-width="2"/>
+<path d="M28 20h24m-24 7h14" stroke="#aac5ff" stroke-width="2" stroke-linecap="round"/>
+<path d="M28 49V38l9 6 7-10 9 15z" fill="#89b1ff"/></svg>
+<h1>디자인 미리보기</h1>
+<p id="help">.inkplane 또는 .fig 파일을 여기에 놓으세요.<br>파일은 이 기기에서만 열립니다.</p>
+<button id="choose" hidden>파일 선택</button>
+</section>
+<canvas tabindex="0" aria-label="디자인 화면. 방향키로 이동하고 더하기와 빼기 키로 확대하거나 축소하세요." hidden></canvas>
+<div role="status" id="status"></div>
+</main>
+<dialog><button id="close">닫기</button><h2>Inkplane · 읽기 전용</h2>
+<pre tabindex="0">@notices@</pre></dialog>
+<script type="text/plain" id="engine">@wasm@</script>
+<script type="text/plain" id="worker">@worker@</script>
+<script type="module">@script@</script>
+</html>

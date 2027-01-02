@@ -502,7 +502,7 @@ const templates = (() => {
   ])],
   ['Product Landing', () => make(1200, 800, '#f8f7f3', [
    text(55, 45, 200, 30, '#222c35', 'MORROW', true),
-   text(750, 51, 300, 20, '#222c35', 'PRODUCT    ABOUT    JOURNAL'),
+   text(725, 51, 300, 20, '#222c35', 'PRODUCT    ABOUT    JOURNAL'),
    rect(1040, 35, 105, 48, '#222c35'),
    text(1054, 49, 80, 18, '#ffffff', 'SIGN IN', true),
    text(65, 210, 530, 68, '#222c35', 'Make time', true),

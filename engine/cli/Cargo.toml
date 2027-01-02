@@ -1,0 +1,19 @@
+[package]
+name = "inkplane-cli"
+version = "0.3.0-alpha.1"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Inkplane on the command line and for language models"
+
+[[bin]]
+name = "inkplane"
+path = "src/main.rs"
+
+[dependencies]
+inkplane-engine = { path = ".." }
+serde_json = { version = "1", features = ["preserve_order"] }
+base64 = "0.22"
+ctrlc = "3"
+getrandom = "0.4"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }

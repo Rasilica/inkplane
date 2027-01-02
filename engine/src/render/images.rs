@@ -1,0 +1,260 @@
+//! Decoded pictures at the size they are needed, within a memory budget.
+
+use super::adjust::Adjuster;
+use crate::{color::Shift, node::{Adjust, Profile, Text}, recipe::Recipe};
+use image::ImageDecoder;
+use kurbo::Size;
+use rustc_hash::FxHashMap;
+use std::sync::Arc;
+use vello_cpu::{PixelMetadata, Pixmap, color::PremulRgba8, peniko::ImageAlphaType};
+
+/// Largest number of pixels a picture may have. Beyond it the file is damaged or hostile.
+const MAX_PIXELS: u64 = 268_000_000;
+/// Pixels of a picture that is worked out here, which takes a while for each of them.
+const MOST_MADE: f64 = (2048 * 2048) as f64;
+/// Decoded bytes kept before the least recently used pictures are dropped.
+const BUDGET: usize = 192 << 20;
+
+/// Where encoded pictures come from.
+pub trait Images {
+    fn image(&self, hash: &str) -> Option<Arc<[u8]>>;
+}
+
+impl Images for crate::fig::Origin {
+    fn image(&self, hash: &str) -> Option<Arc<[u8]>> {
+        crate::fig::Origin::image(self, hash)
+    }
+}
+
+/// For documents without pictures.
+pub struct NoImages;
+
+impl Images for NoImages {
+    fn image(&self, _: &str) -> Option<Arc<[u8]>> {
+        None
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Key {
+    hash: Text,
+    level: i8,
+    /// Colour adjustments as bits.
+    adjust: Option<[u32; 7]>,
+    is_form: bool,
+    /// Size of the layer as bits, for a picture that is worked out for it.
+    layer: Option<[u64; 2]>,
+}
+
+pub struct Picture {
+    pub pixmap: Arc<Pixmap>,
+}
+
+struct Entry {
+    picture: Option<Arc<Picture>>,
+    bytes: usize,
+    used: u64,
+}
+
+#[derive(Default)]
+pub struct ImageCache {
+    entries: FxHashMap<Key, Entry>,
+    sizes: FxHashMap<Text, Option<[u32; 2]>>,
+    recipes: FxHashMap<Text, Option<Arc<Recipe>>>,
+    bytes: usize,
+    clock: u64,
+    profile: Profile,
+}
+
+impl ImageCache {
+    /// Pictures are kept in the color space of the document they are drawn in.
+    pub fn set_profile(&mut self, profile: Profile) {
+        if self.profile.is_wide() != profile.is_wide() {
+            self.entries.clear();
+            self.bytes = 0;
+        }
+        self.profile = profile;
+    }
+
+    /// Pixel size of a picture, read from its header.
+    pub fn size(&mut self, images: &dyn Images, hash: &Text) -> Option<[u32; 2]> {
+        if let Some(known) = self.sizes.get(hash) {
+            return *known;
+        }
+        let found = images.image(hash).and_then(|bytes| dimensions(&bytes));
+        self.sizes.insert(hash.clone(), found);
+        found
+    }
+
+    pub fn recipe(&mut self, images: &dyn Images, hash: &Text) -> Option<Arc<Recipe>> {
+        if let Some(known) = self.recipes.get(hash) {
+            return known.clone();
+        }
+        let found = Recipe::of(&images.image(hash)?);
+        self.recipes.insert(hash.clone(), found.clone());
+        found
+    }
+
+    /// Full size of a picture in a layer. One that is worked out is as big as the layer.
+    pub fn full(&mut self, images: &dyn Images, hash: &Text, layer: Size) -> Option<[f64; 2]> {
+        match self.recipe(images, hash) {
+            Some(_) => (layer.width > 0.0 && layer.height > 0.0).then_some([layer.width, layer.height]),
+            None => Some(self.size(images, hash)?.map(f64::from)),
+        }
+    }
+
+    /// The picture reduced by powers of two, but never below `scale` of its full size. `is_form`
+    /// asks for a black one that is opaque wherever anything shows.
+    pub fn get(&mut self, images: &dyn Images, hash: &Text, layer: Size, scale: f64, adjust: Option<Adjust>, is_form: bool) -> Option<Arc<Picture>> {
+        let recipe = self.recipe(images, hash);
+        // One that is worked out can also be bigger than the layer.
+        let least = if recipe.is_some() { -6.0 } else { 0.0 };
+        let level = if scale > 0.0 { (1.0 / scale).log2().floor().clamp(least, 12.0) as i8 } else { 12 };
+        let bits = recipe.is_some().then(|| [layer.width, layer.height].map(f64::to_bits));
+        let key = Key { hash: hash.clone(), level, adjust: adjust.map(|a| a.amounts().map(f32::to_bits)), is_form, layer: bits };
+        self.clock += 1;
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.used = self.clock;
+            return entry.picture.clone();
+        }
+        let picture = if is_form {
+            self.get(images, hash, layer, scale, adjust, false).map(|p| Arc::new(form(&p)))
+        } else if let Some(recipe) = recipe {
+            make(&recipe, layer, level, adjust, self.profile).map(Arc::new)
+        } else {
+            images.image(hash).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile)).map(Arc::new)
+        };
+        let bytes = picture.as_ref().map_or(0, |p| p.pixmap.data().len() * 4);
+        self.bytes += bytes;
+        self.entries.insert(key, Entry { picture: picture.clone(), bytes, used: self.clock });
+        self.shrink();
+        picture
+    }
+
+    fn shrink(&mut self) {
+        while self.bytes > BUDGET && self.entries.len() > 1 {
+            let Some(oldest) = self.entries.iter().min_by_key(|(_, e)| e.used).map(|(k, _)| k.clone()) else { return };
+            if let Some(entry) = self.entries.remove(&oldest) {
+                self.bytes -= entry.bytes;
+            }
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+}
+
+pub fn dimensions(bytes: &[u8]) -> Option<[u32; 2]> {
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let (w, h) = reader.into_dimensions().ok()?;
+    (w > 0 && h > 0 && u64::from(w) * u64::from(h) <= MAX_PIXELS).then_some([w, h])
+}
+
+fn decode(bytes: &[u8], level: u8, adjust: Option<Adjust>, profile: Profile) -> Option<Picture> {
+    let size = dimensions(bytes)?;
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(MAX_PIXELS * 4);
+    let mut decoder = reader.into_decoder().ok()?;
+    decoder.set_limits(limits).ok()?;
+    let shift = Shift::new(decoder.icc_profile().ok().flatten().as_deref(), profile);
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    // Pictures wider than the renderer's coordinates are always reduced.
+    let mut level = level;
+    while size[0].max(size[1]) >> level > 16_000 {
+        level += 1;
+    }
+    for _ in 0..level {
+        if picture.width() <= 1 && picture.height() <= 1 {
+            break;
+        }
+        picture = halve(&picture);
+    }
+    Some(finish(picture, shift, adjust))
+}
+
+/// Work a picture out for a layer, `level` halvings below one pixel for each unit.
+fn make(recipe: &Recipe, layer: Size, level: i8, adjust: Option<Adjust>, profile: Profile) -> Option<Picture> {
+    let scale = f64::from(-level).exp2().min((MOST_MADE / layer.area()).sqrt());
+    let [width, height] = [layer.width, layer.height].map(|side| (side * scale).ceil().clamp(1.0, 16_000.0) as u32);
+    let data = recipe.draw([layer.width, layer.height], width as usize, height as usize);
+    Some(finish(image::RgbaImage::from_raw(width, height, data)?, Shift::new(None, profile), adjust))
+}
+
+fn finish(mut picture: image::RgbaImage, shift: Option<Shift>, adjust: Option<Adjust>) -> Picture {
+    if let Some(shift) = shift {
+        recolor(&mut picture, |color| shift.apply(color));
+    }
+    if let Some(adjust) = adjust {
+        let adjuster = Adjuster::new(adjust);
+        recolor(&mut picture, |color| adjuster.apply(color));
+    }
+    let (w, h) = picture.dimensions();
+    let is_clear = picture.pixels().any(|p| p.0[3] < 255);
+    let mut data = picture.into_raw();
+    data.shrink_to_fit();
+    let pixmap = Pixmap::from_parts(data, w as u16, h as u16, PixelMetadata::new(ImageAlphaType::Alpha, is_clear));
+    Picture { pixmap: Arc::new(pixmap) }
+}
+
+fn recolor(picture: &mut image::RgbaImage, change: impl Fn([u8; 3]) -> [u8; 3]) {
+    // Neighbours are often the same.
+    let mut last = ([0; 3], change([0; 3]));
+    for image::Rgba([r, g, b, _]) in picture.pixels_mut() {
+        if last.0 != [*r, *g, *b] {
+            last = ([*r, *g, *b], change([*r, *g, *b]));
+        }
+        [*r, *g, *b] = last.1;
+    }
+}
+
+fn form(picture: &Picture) -> Picture {
+    let mut pixmap = Pixmap::clone(&picture.pixmap);
+    // The factor of the shadows in SVG files that Figma writes.
+    pixmap.data_mut().iter_mut().for_each(|p| *p = PremulRgba8 { r: 0, g: 0, b: 0, a: p.a.saturating_mul(127) });
+    Picture { pixmap: Arc::new(pixmap) }
+}
+
+/// Average blocks of two by two pixels, weighted by opacity.
+fn halve(from: &image::RgbaImage) -> image::RgbaImage {
+    let (w, h) = from.dimensions();
+    let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
+    let raw = from.as_raw();
+    let at = |x: u32, y: u32| ((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize;
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    for y in 0..nh {
+        for x in 0..nw {
+            let spots = [at(x * 2, y * 2), at(x * 2 + 1, y * 2), at(x * 2, y * 2 + 1), at(x * 2 + 1, y * 2 + 1)];
+            let alpha: u32 = spots.iter().map(|i| u32::from(raw[i + 3])).sum();
+            for c in 0..3 {
+                let sum: u32 = spots.iter().map(|i| u32::from(raw[i + c]) * u32::from(raw[i + 3])).sum();
+                out.push((sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8);
+            }
+            out.push(((alpha + 2) / 4) as u8);
+        }
+    }
+    image::RgbaImage::from_raw(nw, nh, out).expect("four bytes for each pixel")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halving_ignores_the_colour_of_clear_pixels() {
+        let mut picture = image::RgbaImage::new(3, 2);
+        picture.put_pixel(0, 0, image::Rgba([200, 0, 0, 255]));
+        picture.put_pixel(2, 0, image::Rgba([0, 80, 0, 255]));
+        let half = halve(&picture);
+        assert_eq!(half.dimensions(), (2, 1));
+        assert_eq!(half.get_pixel(0, 0).0, [200, 0, 0, 64]);
+        assert_eq!(half.get_pixel(1, 0).0, [0, 80, 0, 128]);
+    }
+
+    #[test]
+    fn damaged_pictures_are_reported_as_missing() {
+        assert!(dimensions(b"not a picture").is_none());
+        assert!(decode(b"\x89PNG\r\n\x1a\nbroken", 0, None, Profile::Srgb).is_none());
+    }
+}

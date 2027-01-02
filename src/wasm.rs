@@ -267,6 +267,42 @@ pub extern "C" fn destination(index: usize, x: f64, y: f64) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn responsive(index: usize, width: u32, x: f64, y: f64, hit: bool) -> i32 {
+    PROJECT.with_borrow(|p| {
+        let Some(mut frame) = p.frame(index).cloned() else {
+            return -1;
+        };
+        if !matches!(width, 390 | 768 | 1440)
+            || frame
+                .edit(super::Command::Paper(
+                    width,
+                    frame.height,
+                    frame.background.clone(),
+                ))
+                .is_err()
+        {
+            return -1;
+        }
+        if hit {
+            return frame
+                .layers
+                .iter()
+                .rev()
+                .find(|l| l.contains(x, y))
+                .and_then(|l| p.jump_target(index, l.jump))
+                .map_or(-1, |n| n as i32);
+        }
+        IO.with_borrow_mut(|io| {
+            io.clear();
+            if serde_json::to_writer(&mut *io, &frame).is_err() {
+                return -1;
+            }
+            io.len() as i32
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn preview(index: usize) -> usize {
     PROJECT.with_borrow(|p| {
         IO.with_borrow_mut(|io| {

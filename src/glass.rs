@@ -220,7 +220,10 @@ fn sample(data: &[u8], w: usize, h: usize, x: f32, y: f32) -> [u8; 4] {
         }
         sum[3] += weighted;
     }
-    let color = |c: u32| ((c + sum[3] / 2) / sum[3].max(1)) as u8;
+    if sum[3] < 32768 {
+        return [0; 4];
+    }
+    let color = |c: u32| ((c + sum[3] / 2) / sum[3]) as u8;
     [
         color(sum[0]),
         color(sum[1]),

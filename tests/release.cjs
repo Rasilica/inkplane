@@ -99,6 +99,7 @@ tests/ego-100k.mjs
 tests/ego-alpha-gpu.mjs
 tests/ego-alpha.mjs
 tests/ego-appearance.mjs
+tests/ego-assets.mjs
 tests/ego-backup.mjs
 tests/ego-border.mjs
 tests/ego-chroma.mjs
@@ -130,6 +131,7 @@ tests/ego-recover46.mjs
 tests/ego-redraw.mjs
 tests/ego-render.mjs
 tests/ego-scale.mjs
+tests/ego-screens.mjs
 tests/ego-sdk46.mjs
 tests/ego-session-history.mjs
 tests/ego-size41.mjs
@@ -152,29 +154,38 @@ tests/scale.cjs
 tests/sdk.cjs
 tests/studio.cjs
 tests/theme.rs
+web/LUCIDE-LICENSE.txt
 web/actions.js
+web/assets.js
 web/backup.js
+web/blocks.js
 web/canvas.js
+web/commerce.js
 web/connect.js
 web/design.js
 web/editor.js
 web/en.json
 web/find.js
+web/forms.js
 web/gradient.js
 web/index.html
 web/library.js
 web/liquid.js
 web/live.js
 web/locale.js
+web/lucide.json
 web/parallel.js
 web/player.js
 web/plugin-sdk.js
+web/presets.js
 web/redraw.js
 web/reuse.js
+web/screens.js
 web/style.css
 web/svg.js
 web/templates.js
-web/wasm-plugin.js`.split('\n')
+web/wasm-plugin.js
+web/work.js`.split('\n')
  const tracked=run('git','ls-files','-z').split('\0').slice(0,-1)
  const entries=readdirSync(source,{recursive:true,withFileTypes:true})
  assert.ok(entries.every(e=>e.isDirectory()||e.isFile())&&entries.filter(e=>e.isFile()).length===approved.length,'unexpected source entries')

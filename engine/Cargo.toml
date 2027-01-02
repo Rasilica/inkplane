@@ -1,0 +1,56 @@
+[package]
+name = "inkplane-engine"
+version = "0.3.0-alpha.1"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Tree-based design document engine for Inkplane"
+
+[workspace]
+members = ["cli"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+viewer = []
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+ruzstd = "0.9"
+sha1 = "0.10"
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+rustc-hash = "2"
+kurbo = "0.13.2"
+parley = { version = "0.14", default-features = false, features = ["std"] }
+skrifa = "0.50"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }
+vello_cpu = { version = "0.5", default-features = false, features = ["std", "text", "png", "u8_pipeline", "f32_pipeline"] }
+glifo = { version = "0.6", default-features = false, features = ["std"] }
+linesweeper = "0.5"
+krilla = { version = "0.8.2", default-features = false, features = ["raster-images"] }
+base64 = "0.22"
+usvg = { version = "0.51", default-features = false }
+filtra_types = "0.1"
+simplecss = "0.2"
+pulldown-cmark = { version = "0.13.6", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+parley = { version = "0.14", default-features = false, features = ["system"] }
+
+[dev-dependencies]
+resvg = { version = "0.51", default-features = false, features = ["raster-images"] }
+hayro = "0.10"
+roxmltree = "0.21"
+tiny-skia = "0.12"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+panic = "abort"
+
+[profile.dev.package."*"]
+opt-level = 2

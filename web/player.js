@@ -59,7 +59,8 @@ function createGPU(){
 let stageSize
 function showSlide(index,forceCanvas=false){
  if(index<0||index>=$('boards').length)return
- const length=forceCanvas?-1:wasm.batch(index)
+ const width=Number($('previewWidth').value)
+ const length=forceCanvas||width?-1:wasm.batch(index)
  let frame
  if(length>=0){
   // Instance data is followed by two little-endian dimensions and #RRGGBB.
@@ -67,7 +68,11 @@ function showSlide(index,forceCanvas=false){
   const size=new DataView(wasm.memory.buffer,ptr,8)
   frame={width:size.getUint32(0,true),height:size.getUint32(4,true),background:new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,ptr+8,7))}
  }else{
-  const n=wasm.preview(index)
+  const n=width?wasm.responsive(index,width,0,0,false):wasm.preview(index)
+  if(n<0){
+   $('previewWidth').value='0'
+   return showSlide(index)
+  }
   if(!n)return
   frame=JSON.parse(new TextDecoder().decode(new Uint8Array(wasm.memory.buffer,wasm.buffer(0),n)))
  }
@@ -110,7 +115,9 @@ function showSlide(index,forceCanvas=false){
 $('screen').onclick=e=>{
  if(e.target.tagName!=='CANVAS')return
  const r=e.target.getBoundingClientRect()
- const dest=wasm.destination(slide,(e.clientX-r.left)*stageSize[0]/r.width,(e.clientY-r.top)*stageSize[1]/r.height)
+ const x=(e.clientX-r.left)*stageSize[0]/r.width,y=(e.clientY-r.top)*stageSize[1]/r.height
+ const width=Number($('previewWidth').value)
+ const dest=width?wasm.responsive(slide,width,x,y,true):wasm.destination(slide,x,y)
  if(dest>=0)go(dest)
 }
 let trail=[],autoTimer
@@ -138,7 +145,9 @@ function back(){
  showSlide(trail.pop())
  arm()
 }
+$('previewWidth').onchange=()=>showSlide(slide)
 function resetPlayback(){
+ $('previewWidth').value='0'
  clearTimeout(autoTimer)
  trail=[]
  $('autoplay').value='0'

@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:;worker-src blob:;base-uri 'none';form-action 'none'"><script>
+// A page without an origin, so a script reaches neither the network nor what the editor keeps.
+let worker
+onmessage = ({ data, source }) => {
+  if (source !== parent || worker) return
+  const runtime = URL.createObjectURL(new Blob([data.runtime], { type: 'text/javascript' }))
+  worker = new Worker(runtime)
+  worker.onmessage = ({ data }) => parent.postMessage(data, '*')
+  worker.onerror = event => parent.postMessage({ type: 'failed', message: event.message || 'worker', line: event.filename === runtime ? undefined : event.lineno }, '*')
+  worker.postMessage(data.start)
+}
+parent.postMessage({ type: 'ready' }, '*')
+</script>

@@ -1,18 +1,61 @@
 <h1 align="center">Inkplane</h1>
-<p align="center">HTML 파일 하나로 포스터부터 인터랙티브 프로토타입까지, 오프라인에서 디자인하세요.</p>
-
+<p align="center"><strong>Mac에서 .fig 파일을 열고, GPT와 함께 레이어를 편집하세요.</strong></p>
 <p align="center">
-<img alt="Version 0.2.0 beta 3" src="https://img.shields.io/badge/version-0.2.0--beta.3-315AFD?style=flat-square">
-<img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-B54427?style=flat-square">
-<img alt="WebAssembly" src="https://img.shields.io/badge/engine-WebAssembly-5142B8?style=flat-square">
-<img alt="MIT License" src="https://img.shields.io/badge/license-MIT-087658?style=flat-square">
+<a href="https://github.com/Rasilica/inkplane/releases/tag/v0.4.1"><img alt="Inkplane 0.4.1" src="https://img.shields.io/badge/Inkplane-0.4.1-6454ce?style=flat-square"></a>
+<img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-202437?style=flat-square">
+<img alt="Rust and WebAssembly" src="https://img.shields.io/badge/Rust-WebAssembly-394daf?style=flat-square">
+<a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-087658?style=flat-square"></a>
 </p>
+<p align="center"><a href="https://github.com/Rasilica/inkplane/releases/download/v0.4.1/Inkplane-0.4.1.dmg"><strong>↓ Mac용 다운로드</strong></a>　·　<a href="https://rasilica.github.io/inkplane/#source">편집 체험</a>　·　<a href="desktop/README.md">설치 안내</a>　·　<a href="README.md">English</a></p>
 
-<p align="center">
-<a href="https://github.com/Rasilica/inkplane/releases/download/v0.2.0-beta.3/Inkplane-0.2.0-beta.3.zip"><strong>↓ 편집기 다운로드</strong></a>　·　<a href="https://rasilica.github.io/inkplane/">홈페이지</a>　·　<a href="https://rasilica.github.io/inkplane/orbit.inkplane.json">Orbit 원본 받기</a>　·　<a href="README.md">English</a>
-</p>
+<p align="center"><a href="https://rasilica.github.io/inkplane/"><img width="590" src="docs/orbit-night.webp" alt="Orbit — Night drive"></a></p>
 
-<p align="center">ZIP을 풀고 <strong>Inkplane.html</strong>을 브라우저에서 여세요. 가입이나 설치가 필요 없습니다.</p>
+**Apple Silicon · Intel**　DMG를 열고 Inkplane을 응용 프로그램 폴더로 옮기세요. Apple 공증을 받지 않았습니다.
+
+## 첫 디자인
+
+1. [Orbit 예제](docs/orbit.inkplane.json)를 내려받아 열거나 .fig 파일의 사본을 여세요.
+2. 레이어를 선택해 직접 편집하세요. 오프라인에서도 작업할 수 있습니다.
+3. GPT를 쓰려면 AI 탭에서 Codex나 OpenAI API를 연결하세요. 전송에 동의하면 대화와 문서 내용, 이미지가 OpenAI에 전달될 수 있습니다.
+
+```sh
+open -a Inkplane
+```
+
+## 편집기와 개발 도구
+
+중첩 프레임, 자동 배치, 컴포넌트, 변수, 마스크와 프로토타입을 편집하고 .fig, .inkplane, .svg로 저장하세요.
+
+- **움직임**: 타임라인에서 키프레임을 편집하고 Lottie, dotLottie, 움직이는 SVG로 내보냅니다.
+- **보드와 슬라이드**: 스티키 메모, 커넥터, 마인드맵을 그립니다. 프레임을 슬라이드로 발표하거나 PPTX로 저장할 수 있습니다.
+- **다른 형식**: FigJam, Figma Slides, Sketch, Pencil(.pen), Pixso, draw.io, Mermaid, Markdown, HTML·MHTML 파일을 편집할 수 있는 레이어로 가져옵니다.
+- **코드**: 선택한 레이어를 HTML, React, Vue, Tailwind, Storybook 코드로 봅니다. JSX로 레이어를 만들거나 Figma 플러그인 API로 작성한 스크립트를 실행할 수도 있습니다.
+- **GPT 편집** — 편집 전후 페이지 검사로 변경 결과를 비교하세요.
+
+```sh
+rustup target add wasm32-unknown-unknown
+sh window.sh       # engine/target/Inkplane.html
+sh engine/cli.sh   # engine/target/release/inkplane
+```
+
+`engine/target/Inkplane.html`은 엔진과 한국어·일본어·중국어 글꼴이 들어 있어서 인터넷 연결 없이 브라우저에서 열립니다. 작업 중인 문서는 브라우저에 자동으로 저장됩니다. 파일로 보관하려면 **저장**을 누르세요.
+
+```sh
+inkplane new card.inkplane
+inkplane export design.fig -o design.png --scale 2      # JPG, WebP, SVG, PDF, PPTX, Lottie, HTML, JSX, Vue도 지원
+inkplane export design.fig -o parts/ --format vue --watch   # 레이어마다 파일 하나, 원본이 바뀌면 다시 내보내기
+inkplane check design.fig                               # 잘린 글자, 대비, 겹침, 없는 글꼴 검사
+inkplane live design.inkplane --window engine/target/Inkplane.html   # 여러 창에서 한 문서 편집
+inkplane mcp design.inkplane --folder .                 # 언어 모델이 쓰는 도구(표준 입출력)
+```
+
+`live`를 실행하거나 공유 문서에 참여하거나 위의 서비스를 설정하지 않으면 네트워크로 아무것도 보내지 않습니다. 배포용 macOS 앱은 하루에 한 번 GitHub에서 새 버전이 있는지 확인합니다. 언어 모델은 문서에서 필요한 부분만 읽고, 임시 문서에서 변경한 결과를 그림으로 확인한 다음, 실행 취소할 수 있는 한 단계로 적용합니다. Inkplane이 편집하지 않은 레코드는 `.fig`에 원본 그대로 저장하며, 직접 요청하지 않으면 기존 파일을 바꾸지 않습니다.
+
+[기능별 구현과 검증 상태](docs/FEATURE-PARITY.md), [측정 결과](docs/PERFORMANCE.md), [구조와 결정](docs/RUST-MIGRATION.md), [오픈소스 고지](docs/THIRD-PARTY-NOTICES.md)를 확인하세요. `.fig`로 저장한 시험 문서를 Figma 웹에서 열어 화면과 구조를 [비교했습니다](docs/FIGMA-FIDELITY.md). 이모지 그림, 노이즈 무늬의 위치처럼 다른 부분이 남아 있으므로 원본을 보관하세요.
+
+[Mac 앱 빌드 방법](desktop/README.md) · [웹 뷰어](web/view/README.md) · 자동 업데이트는 앱 메뉴에서 끌 수 있습니다.
+
+## 이전 웹 편집기 안내 · 0.2.0 Beta 3
 
 ![Orbit의 유리 레이어를 편집하는 Inkplane 화면](docs/editor-ko.webp)
 
@@ -238,6 +281,8 @@ ZIP을 받은 경우 압축을 먼저 푸세요. 인터넷 연결이나 별도 �
 사진이 아닌 레이어 하나를 선택하고 **재사용**에서 컴포넌트나 색상 토큰의 이름을 입력하세요. **공유 라이브러리**를 열고 필요하면 변형 이름을 입력한 뒤 등록하세요. 목록에서 항목을 골라 적용하면 같은 프레임의 같은 이름과 연결됩니다. 이미 연결된 항목이 있으면 프레임의 값을 우선합니다. 목록은 탭을 닫으면 사라지니 **목록 저장**으로 따로 보관하세요. 컴포넌트의 텍스트도 포함됩니다.
 
 ## Figma에서 가져오기
+
+> **새 편집기에서 .fig 파일을 직접 여세요.** 아래 구형 변환기는 압축을 풀 때 메모리가 고갈될 수 있습니다. 출처를 모르는 파일에는 사용하지 마세요. [RUSTSEC-2026-0344](https://rustsec.org/advisories/RUSTSEC-2026-0344.html)
 
 소스 폴더에서 아래 명령으로 신뢰하는 Figma Design 로컬 사본(최대 16 MiB)을 변환하고, 편집기에서 결과 JSON을 여세요. 독립 Rust 변환기는 HTML과 ZIP에 포함되지 않습니다. 기존 출력 파일은 덮어쓰지 않습니다.
 

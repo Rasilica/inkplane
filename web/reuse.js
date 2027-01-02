@@ -4,6 +4,14 @@ const styleKeys=['gradient','blend','opacity','shadow','blur','radius','glass','
 const canCopyStyle=()=>selection.size===1&&!!pick()&&!pick().hidden&&!pick().image
 function canPasteStyle(){
  if(!copiedStyle||!selection.size)return false
+ const link=doc.layers[selection.values().next().value]?.link
+ if(link){
+  if(shared||!['component','style'].includes(link[0]))return false
+  return doc.layers.every((l,i)=>{
+   const peer=l.link?.[0]===link[0]&&l.link[1]===link[1]
+   return peer===selection.has(i)&&(!peer||!l.hidden)
+  })
+ }
  for(const i of selection){
   const l=doc.layers[i]
   if(l.hidden||l.link||l.image)return false
@@ -25,6 +33,12 @@ function copyStyle(){
 }
 function pasteStyle(){
  if(!copiedStyle||!selection.size)return
+ const i=selection.values().next().value,l=doc.layers[i]
+ if(l.link&&canPasteStyle()){
+  const style={...l.style}
+  for(const key of styleKeys)delete style[key]
+  return apply({set:[i,{...l,...copiedStyle,style:{...style,...copiedStyle.style}}]})
+ }
  if(!canPasteStyle()||!apply({appearance:{to:[...selection],...copiedStyle}}))
   notice('스타일이 이미 같거나 대상에 적용할 수 없습니다.')
 }

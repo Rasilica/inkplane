@@ -1,18 +1,61 @@
 <h1 align="center">Inkplane</h1>
-<p align="center">Design posters, interfaces and interactive prototypes offline in one HTML file.</p>
-
+<p align="center"><strong>Open .fig files on your Mac and edit layers with GPT.</strong></p>
 <p align="center">
-<img alt="Version 0.2.0 beta 3" src="https://img.shields.io/badge/version-0.2.0--beta.3-315AFD?style=flat-square">
-<img alt="Rust 2024" src="https://img.shields.io/badge/Rust-2024-B54427?style=flat-square">
-<img alt="WebAssembly" src="https://img.shields.io/badge/engine-WebAssembly-5142B8?style=flat-square">
-<img alt="MIT License" src="https://img.shields.io/badge/license-MIT-087658?style=flat-square">
+<a href="https://github.com/Rasilica/inkplane/releases/tag/v0.4.1"><img alt="Inkplane 0.4.1" src="https://img.shields.io/badge/Inkplane-0.4.1-6454ce?style=flat-square"></a>
+<img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-202437?style=flat-square">
+<img alt="Rust and WebAssembly" src="https://img.shields.io/badge/Rust-WebAssembly-394daf?style=flat-square">
+<a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-087658?style=flat-square"></a>
 </p>
+<p align="center"><a href="https://github.com/Rasilica/inkplane/releases/download/v0.4.1/Inkplane-0.4.1.dmg"><strong>↓ Download for Mac</strong></a>　·　<a href="https://rasilica.github.io/inkplane/#source">Try the demo</a>　·　<a href="desktop/README.md">Installation</a>　·　<a href="README.ko.md">한국어</a></p>
 
-<p align="center">
-<a href="https://github.com/Rasilica/inkplane/releases/download/v0.2.0-beta.3/Inkplane-0.2.0-beta.3.zip"><strong>↓ Download editor</strong></a>　·　<a href="https://rasilica.github.io/inkplane/">Website</a>　·　<a href="https://rasilica.github.io/inkplane/orbit.inkplane.json">Get the Orbit project</a>　·　<a href="README.ko.md">한국어</a>
-</p>
+<p align="center"><a href="https://rasilica.github.io/inkplane/"><img width="590" src="docs/orbit-night.webp" alt="Orbit — Night drive"></a></p>
 
-<p align="center">Unzip and open <strong>Inkplane.html</strong> in a browser. Select <strong>English ↗</strong> in the left panel.</p>
+**Apple Silicon · Intel**　Open the DMG and drag Inkplane to Applications. This build is not notarized by Apple.
+
+## Your first design
+
+1. Open a copy of a .fig file or download the [Orbit sample](docs/orbit.inkplane.json).
+2. Pick a layer and edit it offline.
+3. For GPT, connect Codex or the OpenAI API in the AI tab. With your consent, conversation history, document content and images may go to OpenAI.
+
+```sh
+open -a Inkplane
+```
+
+## Editor and developer tools
+
+Edit nested frames, auto layout, components, variables, masks and prototypes. Save as .fig, .inkplane or .svg.
+
+- **Motion**: edit keyframes on a timeline and export Lottie, dotLottie or an animated SVG.
+- **Boards and slides**: draw sticky notes, connectors and mind maps. Present frames as slides or save them as PPTX.
+- **Other formats**: FigJam, Figma Slides, Sketch, Pencil (.pen), Pixso, draw.io, Mermaid, Markdown, HTML and MHTML files become layers you can edit.
+- **Code**: see the selected layers as HTML, React, Vue, Tailwind or Storybook code. Make layers from JSX, or run a script written for the Figma plugin API.
+- **GPT editing** — Compare page checks before and after a change.
+
+```sh
+rustup target add wasm32-unknown-unknown
+sh window.sh       # engine/target/Inkplane.html
+sh engine/cli.sh   # engine/target/release/inkplane
+```
+
+`engine/target/Inkplane.html` works offline in a browser, with the engine and its Korean, Japanese and Chinese fonts inside. Documents are saved in the browser as you work. Use **Save** for a file.
+
+```sh
+inkplane new card.inkplane
+inkplane export design.fig -o design.png --scale 2      # also JPG, WebP, SVG, PDF, PPTX, Lottie, HTML, JSX and Vue
+inkplane export design.fig -o parts/ --format vue --watch   # a file for each layer, again when the design changes
+inkplane check design.fig                               # clipped text, contrast, overlaps, missing fonts
+inkplane live design.inkplane --window engine/target/Inkplane.html   # several windows edit one document
+inkplane mcp design.inkplane --folder .                 # tools for a language model over standard input
+```
+
+Nothing is sent over the network unless you start `live`, join a document or set up one of the services above. The macOS app from the disk image also asks GitHub once a day whether there is a new version. A model reads parts of a document, tries changes on a draft, looks at the picture and applies them as one step that can be undone. Records that Inkplane does not edit are written back to `.fig` unchanged, and commands never replace a file unless you ask.
+
+See [what works and how it was checked](docs/FEATURE-PARITY.md), [measurements](docs/PERFORMANCE.md), [structure and decisions](docs/RUST-MIGRATION.md) and [notices](docs/THIRD-PARTY-NOTICES.md) (in Korean). Test documents saved as `.fig` were opened in Figma on the web and [compared](docs/FIGMA-FIDELITY.md) in looks and structure. Some things still differ, such as emoji pictures and where the grains of noise fall, so keep the original.
+
+[Build the Mac app](desktop/README.md) · [Web viewer](web/view/README.md) · Turn off automatic updates in the app menu.
+
+## Legacy web editor · 0.2.0 Beta 3
 
 ![Editing a glass layer in the Orbit project](docs/editor.webp)
 
@@ -144,6 +187,8 @@ A frame supports up to 100,000 layers and 4096 × 4096 pixels. Large projects ar
 **Save SVG** asks before flattening layers. If you agree, it embeds one PNG from the background through the topmost visible layer that requires rasterization. Shapes and text above it remain vectors. Cancel to skip the download. The limit is 16 million frame pixels and 12 MB of PNG data. Keep the project JSON for editing. Inkplane cannot reopen SVG files containing images.
 
 ## Import a Figma Design file
+
+> **Open .fig files directly in the new editor.** The legacy converter below can exhaust memory while decompressing files. Never use it with untrusted input. [RUSTSEC-2026-0344](https://rustsec.org/advisories/RUSTSEC-2026-0344.html)
 
 From the source tree run the separate Rust converter on a trusted local copy up to 16 MiB. Open the resulting JSON in Inkplane. The converter is outside the HTML and ZIP.
 

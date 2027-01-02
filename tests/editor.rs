@@ -794,3 +794,26 @@ fn malformed_fills_never_replace_or_partially_change_a_layer() {
 
 #[path = "editor/paint.rs"]
 mod paint;
+
+#[test]
+fn asset_append_is_atomic_and_reversible() {
+    let mut e = Editor::default();
+    let layers = sheet()["layers"].clone();
+    assert!(send(&mut e, json!({"open":sheet()})));
+    let state = |e: &Editor| serde_json::to_value(e.document()).unwrap();
+    let before = state(&e);
+    let mut hidden = layers.clone();
+    hidden[1]["hidden"] = json!(true);
+    for bad in [json!([]), hidden] {
+        assert!(!send(&mut e, json!({"append":bad})));
+        assert_eq!(state(&e), before);
+    }
+    assert!(send(&mut e, json!({"append":layers})));
+    let after = state(&e);
+    assert!(after["layers"][2]["group"].is_number());
+    assert_eq!(after["layers"][2]["group"], after["layers"][3]["group"]);
+    assert!(send(&mut e, json!("undo")));
+    assert_eq!(state(&e), before);
+    assert!(send(&mut e, json!("redo")));
+    assert_eq!(state(&e), after);
+}

@@ -114,8 +114,16 @@ impl Document {
         let mut changes = Vec::new();
         for (i, color, stroke, style) in batch {
             let old = &self.layers[i];
-            if old.hidden || old.link.is_some() || old.image.is_some() {
+            if old.hidden || old.link.is_some() {
                 return Err("invalid effect target");
+            }
+            if old.image.is_some() {
+                let mut expected = old.style.as_deref().cloned().unwrap_or_default();
+                let proposed = style.as_deref().ok_or("missing mask")?;
+                expected.mask.clone_from(&proposed.mask);
+                if color != old.color || stroke != old.stroke || expected != *proposed {
+                    return Err("invalid effect target");
+                }
             }
             let next = Layer {
                 color,
