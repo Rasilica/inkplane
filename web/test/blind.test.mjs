@@ -28,3 +28,33 @@ test('a file that cannot be read is told, and the next one opens', async () => {
   await assert.rejects(ask('open', { from: gone }), /NotReadable/)
   assert.equal(await layers(), 2)
 })
+
+test('the worker receives ownership of file bytes without detaching the original file', async () => {
+  const file = new MemoryFile([await (await files.pack()).arrayBuffer()], 'copy.inkplane')
+  const expected = await layers()
+  const thread = Worker.last
+  const send = thread.postMessage
+  let transferred = false
+  thread.postMessage = function (message, transfer) {
+    if (message.name !== 'open') return send.call(this, message, transfer)
+    const copy = structuredClone(message, { transfer })
+    transferred = message.args.from.data.byteLength === 0
+    return send.call(this, copy)
+  }
+  try {
+    await ask('open', { from: file })
+    assert.equal(transferred, true)
+    assert.equal((await file.arrayBuffer()).byteLength, file.size)
+    assert.equal(await layers(), expected)
+  } finally { thread.postMessage = send }
+})
+
+test('reading an image range borrows the transferred bytes', async () => {
+  const { runInContext } = await import('node:vm')
+  const inside = Worker.last.inside
+  const data = new ArrayBuffer(8)
+  const range = runInContext('cut', inside)({ data }, 1, 4)
+  assert.equal(range.buffer, data)
+  assert.equal(range.byteOffset, 1)
+  assert.equal(range.byteLength, 3)
+})

@@ -93,14 +93,17 @@ function post(name, args, transfer) {
     waiting.set(id, { name, resolve, reject })
     if (!isBlind) { worker.postMessage({ id, name, args }, transfer); return }
     const to = worker
-    line = line.then(async () => to.postMessage({ id, name, args: await readFiles(args) }, transfer)).catch(error => { waiting.delete(id); reject(error) })
+    line = line.then(async () => {
+      const files = await readFiles(args)
+      const payload = files.length ? { ...args, ...Object.fromEntries(files) } : args
+      to.postMessage({ id, name, args: payload }, [...transfer, ...files.map(([, file]) => file.data)])
+    }).catch(error => { waiting.delete(id); reject(error) })
   })
 }
 
 async function readFiles(args) {
-  const files = await Promise.all(Object.entries(args ?? {}).filter(([, value]) => value instanceof Blob)
+  return Promise.all(Object.entries(args ?? {}).filter(([, value]) => value instanceof Blob)
     .map(async ([key, file]) => [key, { data: await file.arrayBuffer(), size: file.size, name: file.name, lastModified: file.lastModified }]))
-  return files.length ? { ...args, ...Object.fromEntries(files) } : args
 }
 
 export function sendView(view) { worker?.postMessage({ type: 'view', view }) }

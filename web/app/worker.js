@@ -13,7 +13,9 @@ let wasm, files = [], crash = '', saved = []
 // Whether the page knows that a character is in none of its fonts.
 let told = false
 // A file is a File, or an object with all of its `data` from a page whose worker reads none.
-const cut = (file, from, to) => file.data ? file.data.slice(from, to) : new FileReaderSync().readAsArrayBuffer(file.slice(from, to))
+const cut = (file, from, to) => file.data
+  ? new Uint8Array(file.data, from, to - from)
+  : new Uint8Array(new FileReaderSync().readAsArrayBuffer(file.slice(from, to)))
 // Files of the documents in other tabs. The engine reads only for the one in sight.
 const parked = new Map()
 // Files of libraries, which stay open beside the document. The engine counts them from 2.
@@ -27,7 +29,7 @@ const host = {
     try {
       const part = cut(file < 2 ? files[file] : books[file - 2], offset, offset + length)
       if (part.byteLength !== length) return 0
-      bytes(at, length).set(new Uint8Array(part))
+      bytes(at, length).set(part)
       return 1
     } catch { return 0 }
   },
