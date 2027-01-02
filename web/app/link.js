@@ -1,7 +1,7 @@
 // The page's side of the engine worker.
 import { dropTiles, takeTiles } from './tiles.js'
 
-let worker, next = 0, waiting = new Map(), parts = null
+let worker, decoder, next = 0, waiting = new Map(), parts = null
 // Fonts for characters the others lack, as functions that give them. They are large and rarely needed.
 let spares = [], fills = 0
 // WebKit lets no worker of a page on disk read files. The page reads them first, and nothing may overtake that.
@@ -19,6 +19,17 @@ export function onState(f) { listeners.add(f); return () => listeners.delete(f) 
 export function onDeath(f) { deaths.add(f) }
 
 function receive({ data }) {
+  if (data.type === 'decoder') {
+    decoder?.terminate()
+    try {
+      decoder = new Worker(parts.url)
+      decoder.postMessage({ ...data, module: parts.module }, [data.port])
+    } catch {
+      decoder?.terminate()
+      data.port.postMessage(null)
+    }
+    return
+  }
   if (data.type === 'tiles') { takeTiles(data); return }
   if (data.type === 'lacks') { fill(); return }
   const call = waiting.get(data.id)
@@ -36,6 +47,7 @@ function receive({ data }) {
 }
 
 function die(reason) {
+  decoder?.terminate()
   worker?.terminate()
   worker = null
   for (const call of waiting.values()) call.reject(Error(reason))
@@ -44,9 +56,12 @@ function die(reason) {
 }
 
 export async function startEngine(source, module, fonts) {
-  parts = { source, module, fonts }
+  decoder?.terminate()
+  if (parts) URL.revokeObjectURL(parts.url)
+  const url = URL.createObjectURL(new Blob([source], { type: 'text/javascript' }))
+  parts = { source, module, fonts, url }
   dropTiles()
-  worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })))
+  worker = new Worker(url)
   worker.onmessage = receive
   worker.onerror = event => die(event.message || 'worker')
   isBlind = false
@@ -79,6 +94,8 @@ function fill() {
 /** Ask the engine something, or run a command. */
 export function ask(name, args, transfer = []) {
   if (!worker) return Promise.reject(Error('the engine is not running'))
+  // A worker without file access already owns an immutable snapshot of the base.
+  if (isBlind && name === 'own') return Promise.resolve()
   // Fonts that come first give the text its right size.
   if (spares.length && WRITES.has(name) && RARE.test(JSON.stringify(args))) fill()
   const before = fills

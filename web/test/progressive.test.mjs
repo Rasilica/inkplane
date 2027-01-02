@@ -47,14 +47,15 @@ test('a second decoder overlaps local work and drops late results after a reset'
         decode_job: () => events.push('local'), accept_job: i => events.push(i),
       },
       helper: {
-        postMessage() {
+        postMessage(data) {
+          if (!data) return
           events.push('remote')
           queueMicrotask(() => {
             if (cancel) vm.runInContext('reset()', inside)
             this.onmessage?.({ data: new Uint8Array([1]) })
           })
         },
-        terminate() { events.push('stop') },
+        close() { events.push('stop') },
       },
     })
     await vm.runInContext('wasm = engine; decodePairs(helper, 2)', inside)
@@ -68,7 +69,7 @@ test('blocked helper falls back to the full draw after the preview', async () =>
   const queue = [], messages = []
   Object.assign(inside, {
     setTimeout: fn => queue.push(fn), postMessage: msg => messages.push(msg),
-    Worker: class { constructor() { throw Error('blocked') } }, URL, Blob,
+    MessageChannel: class { constructor() { throw Error('blocked') } },
     console: { warn() {} }, performance: { now: () => 0 },
     engine: {
       memory: new WebAssembly.Memory({ initial: 16 }), out: () => 0, out_len: () => 0,
@@ -79,4 +80,28 @@ test('blocked helper falls back to the full draw after the preview', async () =>
   await queue.shift()()
   await queue.shift()()
   assert.deepEqual(messages.map(m => m.done), [0, 1])
+})
+
+test('the window can start a sibling decoder without nested Worker support', async () => {
+  const Thread = await startPage(true)
+  const { inside } = new Thread()
+  const calls = []
+  Object.assign(inside, {
+    MessageChannel, setTimeout, clearTimeout,
+    postMessage({ type, port }) {
+      assert.equal(type, 'decoder')
+      port.onmessage = ({ data }) => {
+        if (!data) { port.close(); return }
+        calls.push('remote')
+        port.postMessage(new Uint8Array([1]))
+      }
+    },
+    engine: {
+      memory: new WebAssembly.Memory({ initial: 1 }), out: () => 0, out_len: () => 1,
+      input: () => 0, image_job: () => 1, plan_images: () => 8,
+      decode_job: () => 1, accept_job: i => calls.push(i),
+    },
+  })
+  await vm.runInContext('wasm = engine; view = {x0:0,y0:0,x1:512,y1:512}; warmImages()', inside)
+  assert.deepEqual(calls, [1, 'remote', 0, 3, 'remote', 2, 5, 'remote', 4, 7, 'remote', 6])
 })

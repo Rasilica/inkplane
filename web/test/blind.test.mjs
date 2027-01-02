@@ -58,3 +58,16 @@ test('reading an image range borrows the transferred bytes', async () => {
   assert.equal(range.byteOffset, 1)
   assert.equal(range.byteLength, 3)
 })
+
+test('keeping an autosave does not read a second copy of an already transferred base', async () => {
+  const base = new MemoryFile([await files.pack()], 'large.inkplane')
+  await ask('open', { from: base })
+  const before = await layers()
+  let reads = 0
+  const read = base.arrayBuffer.bind(base)
+  base.arrayBuffer = () => { reads++; return read() }
+  await ask('own', { from: base })
+  assert.equal(reads, 0)
+  await ask('open', { from: await files.pack() })
+  assert.equal(await layers(), before)
+})
