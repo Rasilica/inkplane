@@ -172,17 +172,25 @@ fn decode(bytes: &[u8], level: u8, adjust: Option<Adjust>, profile: Profile) -> 
     let mut decoder = reader.into_decoder().ok()?;
     decoder.set_limits(limits).ok()?;
     let shift = Shift::new(decoder.icc_profile().ok().flatten().as_deref(), profile);
-    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?.into_rgba8();
+    let decoded = image::DynamicImage::from_decoder(decoder).ok()?;
     // Pictures wider than the renderer's coordinates are always reduced.
     let mut level = level;
     while size[0].max(size[1]) >> level > 16_000 {
         level += 1;
     }
+    // Reduce RGB before allocating an alpha channel for the entire source.
+    let mut picture = match decoded {
+        image::DynamicImage::ImageRgb8(rgb) if level > 0 => {
+            level -= 1;
+            halve::<3>(&rgb, rgb.dimensions())
+        }
+        other => other.into_rgba8(),
+    };
     for _ in 0..level {
         if picture.width() <= 1 && picture.height() <= 1 {
             break;
         }
-        picture = halve(&picture);
+        picture = halve::<4>(&picture, picture.dimensions());
     }
     Some(finish(picture, shift, adjust))
 }
@@ -230,10 +238,9 @@ fn form(picture: &Picture) -> Picture {
 }
 
 /// Average blocks of two by two pixels, weighted by opacity.
-fn halve(from: &image::RgbaImage) -> image::RgbaImage {
-    let (w, h) = from.dimensions();
+fn halve<const N: usize>(from: &[u8], (w, h): (u32, u32)) -> image::RgbaImage {
     let (nw, nh) = (w.div_ceil(2), h.div_ceil(2));
-    let pixels = from.as_raw().as_chunks::<4>().0;
+    let pixels = from.as_chunks::<N>().0;
     let mut out = Vec::with_capacity((nw * nh * 4) as usize);
     for y in 0..nh {
         let top = y * 2 * w;
@@ -243,13 +250,14 @@ fn halve(from: &image::RgbaImage) -> image::RgbaImage {
             let right = (left + 1).min(w - 1);
             let block = [pixels[(top + left) as usize], pixels[(top + right) as usize],
                          pixels[(bottom + left) as usize], pixels[(bottom + right) as usize]];
-            let alpha: u32 = block.iter().map(|p| u32::from(p[3])).sum();
+            let opacity = |p: &[u8; N]| u32::from(p.get(3).copied().unwrap_or(255));
+            let alpha: u32 = block.iter().map(opacity).sum();
             let rgb = |c: usize| {
                 if alpha == 4 * 255 {
                     let sum: u32 = block.iter().map(|p| u32::from(p[c])).sum();
                     return ((sum + 2) / 4) as u8;
                 }
-                let sum: u32 = block.iter().map(|p| u32::from(p[c]) * u32::from(p[3])).sum();
+                let sum: u32 = block.iter().map(|p| u32::from(p[c]) * opacity(p)).sum();
                 (sum + alpha / 2).checked_div(alpha).unwrap_or(0) as u8
             };
             out.extend_from_slice(&[rgb(0), rgb(1), rgb(2), ((alpha + 2) / 4) as u8]);
@@ -287,11 +295,32 @@ mod tests {
     }
 
     #[test]
+    fn rgb_png_matches_rgba_at_every_scale() {
+        for (w, h) in [(1, 1), (7, 1), (1, 5), (6, 4), (7, 5)] {
+            let rgb = image::RgbImage::from_fn(w, h, |x, y| {
+                image::Rgb([(31 * x + y) as u8, (x + 57 * y) as u8, 255])
+            });
+            let rgba = image::DynamicImage::ImageRgb8(rgb.clone()).into_rgba8();
+            let mut a = std::io::Cursor::new(Vec::new());
+            let mut b = std::io::Cursor::new(Vec::new());
+            rgb.write_to(&mut a, image::ImageFormat::Png).unwrap();
+            rgba.write_to(&mut b, image::ImageFormat::Png).unwrap();
+            for level in 0..=4 {
+                let read = |bytes: &[u8]| decode(bytes, level, None, Profile::Srgb).unwrap().pixmap;
+                let (actual, expected) = (read(a.get_ref()), read(b.get_ref()));
+                assert_eq!(actual.width(), expected.width());
+                assert_eq!(actual.height(), expected.height());
+                assert_eq!(actual.data(), expected.data());
+            }
+        }
+    }
+
+    #[test]
     fn halving_rounds_opaque_pixels_and_repeats_odd_edges() {
         let image = image::RgbaImage::from_raw(3, 1, vec![
             0, 254, 1, 255, 1, 255, 3, 255, 42, 0, 5, 128,
         ]).unwrap();
-        let half = halve(&image);
+        let half = halve::<4>(&image, image.dimensions());
         assert_eq!(half.as_raw(), &[1, 255, 2, 255, 42, 0, 5, 128]);
     }
 
@@ -300,7 +329,7 @@ mod tests {
         let mut picture = image::RgbaImage::new(3, 2);
         picture.put_pixel(0, 0, image::Rgba([200, 0, 0, 255]));
         picture.put_pixel(2, 0, image::Rgba([0, 80, 0, 255]));
-        let half = halve(&picture);
+        let half = halve::<4>(&picture, picture.dimensions());
         assert_eq!(half.dimensions(), (2, 1));
         assert_eq!(half.get_pixel(0, 0).0, [200, 0, 0, 64]);
         assert_eq!(half.get_pixel(1, 0).0, [0, 80, 0, 128]);
