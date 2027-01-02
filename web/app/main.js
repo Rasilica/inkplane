@@ -1,6 +1,6 @@
 // Puts the window together and starts the engine.
 import { addFont, ask, keepSpares, onDeath, onState, restartEngine, startEngine, state } from './link.js'
-import { $, attempt, bytesOf, english, h, icon, iconButton, menu, say, shownKeys, t, unpack, unzip, why } from './dom.js'
+import { $, attempt, bytesOf, english, h, icon, iconButton, menu, say, shownKeys, t, takeFont, unpack, unzip, why } from './dom.js'
 import { COMMANDS, commandItems, commandNamed, openSearch, startKeys } from './keys.js'
 import { redraw, startOverlay } from './overlay.js'
 import { onTool, setTool, startPointer, tool, TOOLS } from './pointer.js'
@@ -177,7 +177,7 @@ async function start() {
   const packed = new Blob([bytesOf($('engine').textContent)])
   $('engine').remove()
   keepEngine(packed)
-  const [source, module, font] = await Promise.all([taken($('worker')).text(), WebAssembly.compileStreaming(unzip(packed)), taken(inter).arrayBuffer()])
+  const [source, module, font] = await Promise.all([taken($('worker')).text(), WebAssembly.compileStreaming(unzip(packed)), takeFont(inter)])
   await startEngine(source, module, [font])
   startOverlay(canvas)
   canvas.addEventListener('resized', resend)
@@ -205,8 +205,8 @@ async function start() {
   addEventListener('unhandledrejection', ({ reason }) => { if (reason?.name !== 'AbortError') say(why(reason), true) })
   // The Korean fonts are large: the window is ready first and they follow.
   const rest = (async () => {
-    for (const el of others) await addFont(await taken(el).arrayBuffer())
-    keepSpares([...document.querySelectorAll('script.spare')].map(el => () => { el.remove(); return bytesOf(el.textContent) }))
+    for (const el of others) await addFont(takeFont(el))
+    keepSpares([...document.querySelectorAll('script.spare')].map(el => () => takeFont(el)))
     forgetFonts()
   })()
   await startFiles(hosted ? joinHosted : restoreTabs)

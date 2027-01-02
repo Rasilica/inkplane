@@ -112,6 +112,12 @@ export function menu(at, items) {
 export const bytesOf = text => Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), c => c.charCodeAt(0))
 export const base64 = bytes => bytes.toBase64?.() ?? btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
 export const unzip = blob => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })
+// Rust accepts gzip directly. Keep only the packed bytes for restarts and scripts.
+export function takeFont(el) {
+  el.remove()
+  return bytesOf(el.textContent).buffer
+}
+
 /** Something kept packed in the page. */
 export const unpack = el => unzip(new Blob([bytesOf(el.textContent)]))
 

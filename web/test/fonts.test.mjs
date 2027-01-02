@@ -45,3 +45,26 @@ test('a document opened with rare characters gets the fonts by itself', async ()
   assert.deepEqual(loaded, ['han'])
   assert.notDeepEqual(Buffer.from(rich), Buffer.from(poor))
 })
+
+test('bundled Korean fonts stay packed across restart and script handoff', async () => {
+  const { load } = await import('./modules.mjs')
+  const { takeFont } = await load('dom')
+  const link = await startPage()
+  const raw = font('PretendardVariable')
+  const packed = gzipSync(raw, { level: 1 })
+  let removed = false
+  const data = takeFont({ textContent: packed.toString('base64'), remove() { removed = true } })
+  assert.ok(removed)
+  assert.deepEqual(Buffer.from(data), packed)
+  const render = async () => {
+    const { id } = await link.ask('create_node', { type: 'TEXT', characters: '한글 가나다', fontFamily: 'Pretendard Variable' })
+    return Buffer.from(await link.ask('export', { args: { id, format: 'PNG' } }))
+  }
+  const fallback = await render()
+  await link.addFont(data)
+  const before = await render()
+  assert.notDeepEqual(before, fallback)
+  await link.restartEngine()
+  assert.deepEqual(Buffer.from((await link.fontsFor('한글')).at(-1)), packed)
+  assert.deepEqual(await render(), before)
+})
