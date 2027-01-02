@@ -22,13 +22,21 @@ export async function openWindow(answers) {
   Object.assign(globalThis, { Blob: MemoryBlob, File: MemoryFile, ICONS: new Proxy(JSON.parse(read('web/lucide.json')), { get: (all, name) => all[name] ?? void errors.push('TypeError: no icon ' + String(name)) }), WORDS: JSON.parse(read('web/app/en.json')) })
   const stores = database(), page = openPage(read('web/app/index.html').toString().replace(/<style>[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/g, ''), answers)
   const script = (id, name, data) => { const el = page.createElement('script'); el.id = id; el.className = name; el.textContent = packed(data); page.body.append(el) }
+  const resource = (id, name, data) => {
+    const el = page.createElement('div')
+    el.id = id
+    el.className = name
+    el.textContent = packed(data)
+    el.setAttribute('data-size', Buffer.byteLength(el.textContent, 'base64'))
+    page.body.append(el)
+  }
   if (answers?.hosted) { const el = page.createElement('script'); el.id = 'hosted'; el.textContent = JSON.stringify(answers.hosted); page.body.append(el) }
   script('worker', '', read('web/app/worker.js'))
-  script('engine', '', read('engine/target/inkplane-engine.wasm'))
+  resource('engine', '', read('engine/target/inkplane-engine.wasm'))
   script('sandbox', '', JSON.stringify(sandbox()))
   script('notices', '', read('engine/THIRD-PARTY.txt'))
-  for (const name of ['Inter', 'NotoSansKR']) script('', 'font', font(name))
-  for (const name of ['NotoSansSC-spare', 'NotoColorEmoji']) script('', 'spare', font(name))
+  for (const name of ['Inter', 'NotoSansKR']) resource('', 'font', font(name))
+  for (const name of ['NotoSansSC-spare', 'NotoColorEmoji']) resource('', 'spare', font(name))
   framed(page)
   const notice = page.getElementById('notice')
   let text = ''

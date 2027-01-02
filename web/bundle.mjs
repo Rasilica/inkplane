@@ -58,15 +58,21 @@ const imports = Object.fromEntries([...modules].map(([name, source]) => {
   return [name, 'data:text/javascript;base64,' + Buffer.from(code).toString('base64')]
 }))
 const fonts = join(web, '../engine/assets/fonts')
+// Keep large base64 runs out of the script parser and decode each 64 KiB independently.
+function resource(attrs, data) {
+  const bytes = gzipSync(data, { level: 9 })
+  const chunks = bytes.toString('base64').match(/.{1,65536}/g)
+  return `<div hidden ${attrs} data-size="${bytes.length}">${chunks.join('<!---->')}</div>`
+}
 const data = [
   `<script>globalThis.WORDS=${plain(words)};globalThis.ICONS=${plain(icons)}</script>`,
   `<script type="importmap">${JSON.stringify({ imports })}</script>`,
   `<script type="text/plain" id="worker">${packed(read(app, 'worker.js'))}</script>`,
   `<script type="text/plain" id="sandbox">${packed(JSON.stringify({ runtime, frame }))}</script>`,
-  `<script type="text/plain" id="engine">${packed(readFileSync(wasm))}</script>`,
+  resource('id="engine"', readFileSync(wasm)),
   `<script type="text/plain" id="notices">${packed(read(web, '../engine/THIRD-PARTY.txt'))}</script>`,
-  ...['Inter', 'NotoSansKR', 'PretendardVariable', 'JetBrainsMono'].map(name => `<script type="text/plain" class="font">${packed(readFileSync(join(fonts, name + '.ttf')))}</script>`),
-  ...['NotoSansSC-spare', 'NotoColorEmoji'].map(name => `<script type="text/plain" class="spare">${packed(readFileSync(join(fonts, name + '.ttf')))}</script>`),
+  ...['Inter', 'NotoSansKR', 'PretendardVariable', 'JetBrainsMono'].map(name => resource('class="font"', readFileSync(join(fonts, name + '.ttf')))),
+  ...['NotoSansSC-spare', 'NotoColorEmoji'].map(name => resource('class="spare"', readFileSync(join(fonts, name + '.ttf')))),
 ].join('\n')
 writeFileSync(out, read(app, 'index.html')
   .replace('/*STYLE*/', () => read(app, 'style.css'))

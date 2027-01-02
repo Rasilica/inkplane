@@ -48,13 +48,16 @@ test('a document opened with rare characters gets the fonts by itself', async ()
 
 test('bundled Korean fonts stay packed across restart and script handoff', async () => {
   const { load } = await import('./modules.mjs')
-  const { takeFont } = await load('dom')
+  const { takePacked } = await load('dom')
   const link = await startPage()
   const raw = font('PretendardVariable')
   const packed = gzipSync(raw, { level: 1 })
-  let removed = false
-  const data = takeFont({ textContent: packed.toString('base64'), remove() { removed = true } })
-  assert.ok(removed)
+  let removed = false, cleared = false
+  const data = takePacked({
+    dataset: { size: packed.length }, remove() { removed = true }, replaceChildren() { cleared = true },
+    childNodes: [{ nodeType: 3, data: packed.toString('base64') }],
+  })
+  assert.ok(removed && cleared)
   assert.deepEqual(Buffer.from(data), packed)
   const render = async () => {
     const { id } = await link.ask('create_node', { type: 'TEXT', characters: '한글 가나다', fontFamily: 'Pretendard Variable' })
@@ -67,4 +70,27 @@ test('bundled Korean fonts stay packed across restart and script handoff', async
   await link.restartEngine()
   assert.deepEqual(Buffer.from((await link.fontsFor('한글')).at(-1)), packed)
   assert.deepEqual(await render(), before)
+})
+
+test('packed resources survive arbitrary DOM splits and reject missing bytes', async () => {
+  const { load } = await import('./modules.mjs')
+  const { takePacked } = await load('dom')
+  const resource = (chunks, size = 5) => ({
+    remove() {}, replaceChildren() {}, dataset: { size }, get textContent() { return chunks.join('') },
+    childNodes: chunks.map(data => ({ nodeType: 3, data })),
+  })
+  for (const parts of [['YWJj', 'ZGU='], ['YW', 'JjZGU=']]) {
+    assert.equal(Buffer.from(takePacked(resource(parts))).toString(), 'abcde')
+  }
+  assert.throws(() => takePacked(resource(['YWJj'])))
+})
+
+test('packed engine bytes can be streamed again for scripts', async () => {
+  const { load } = await import('./modules.mjs')
+  const { unzip, unpack } = await load('dom')
+  const packed = Uint8Array.from(gzipSync('engine')).buffer
+  for (const response of [unzip(packed), unzip(packed), unpack({ textContent: Buffer.from(packed).toString('base64') })]) {
+    assert.equal(response.headers.get('content-type'), 'application/wasm')
+    assert.equal(await response.text(), 'engine')
+  }
 })

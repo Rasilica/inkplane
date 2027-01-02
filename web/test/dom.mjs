@@ -30,7 +30,7 @@ class Target {
   }
 }
 
-class Text extends Target { constructor(text) { super(); this.data = String(text) } get textContent() { return this.data } remove() { drop(this) } }
+class Text extends Target { nodeType = 3; constructor(text) { super(); this.data = String(text) } get textContent() { return this.data } remove() { drop(this) } }
 const drop = node => { const { parentNode: parent } = node; if (parent) { parent.childNodes = parent.childNodes.filter(n => n !== node); node.parentNode = null } }
 
 const ink = new Proxy({}, { get: (own, key) => key === 'measureText' ? text => ({ width: text.length * 6 }) : key in own ? own[key] : /^create|^get/.test(key) ? () => ({ addColorStop() {}, data: new Uint8ClampedArray(4) }) : () => {} })

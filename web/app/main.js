@@ -1,6 +1,6 @@
 // Puts the window together and starts the engine.
 import { addFont, ask, keepSpares, onDeath, onState, restartEngine, startEngine, state } from './link.js'
-import { $, attempt, bytesOf, english, h, icon, iconButton, menu, say, shownKeys, t, takeFont, unpack, unzip, why } from './dom.js'
+import { $, attempt, english, h, icon, iconButton, menu, say, shownKeys, t, takePacked, unpack, unzip, why } from './dom.js'
 import { COMMANDS, commandItems, commandNamed, openSearch, startKeys } from './keys.js'
 import { redraw, startOverlay } from './overlay.js'
 import { onTool, setTool, startPointer, tool, TOOLS } from './pointer.js'
@@ -173,11 +173,10 @@ async function start() {
   startTabs()
   toolbar()
   busy(t('편집 엔진을 시작하는 중…'))
-  const [inter, ...others] = document.querySelectorAll('script.font')
-  const packed = new Blob([bytesOf($('engine').textContent)])
-  $('engine').remove()
+  const [inter, ...others] = document.querySelectorAll('div.font[data-size]')
+  const packed = takePacked($('engine'))
   keepEngine(packed)
-  const [source, module, font] = await Promise.all([taken($('worker')).text(), WebAssembly.compileStreaming(unzip(packed)), takeFont(inter)])
+  const [source, module, font] = await Promise.all([taken($('worker')).text(), WebAssembly.compileStreaming(unzip(packed)), takePacked(inter)])
   await startEngine(source, module, [font])
   startOverlay(canvas)
   canvas.addEventListener('resized', resend)
@@ -205,8 +204,8 @@ async function start() {
   addEventListener('unhandledrejection', ({ reason }) => { if (reason?.name !== 'AbortError') say(why(reason), true) })
   // The Korean fonts are large: the window is ready first and they follow.
   const rest = (async () => {
-    for (const el of others) await addFont(takeFont(el))
-    keepSpares([...document.querySelectorAll('script.spare')].map(el => () => takeFont(el)))
+    for (const el of others) await addFont(takePacked(el))
+    keepSpares([...document.querySelectorAll('div.spare[data-size]')].map(el => () => takePacked(el)))
     forgetFonts()
   })()
   await startFiles(hosted ? joinHosted : restoreTabs)

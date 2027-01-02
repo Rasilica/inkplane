@@ -111,15 +111,45 @@ export function menu(at, items) {
 /** Bytes kept as base64. */
 export const bytesOf = text => Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : Uint8Array.from(atob(text), c => c.charCodeAt(0))
 export const base64 = bytes => bytes.toBase64?.() ?? btoa(Array.from(bytes, b => String.fromCharCode(b)).join(''))
-export const unzip = blob => new Response(blob.stream().pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })
-// Rust accepts gzip directly. Keep only the packed bytes for restarts and scripts.
-export function takeFont(el) {
+export function unzip(data) {
+  const stream = new ReadableStream({ start(controller) {
+    controller.enqueue(new Uint8Array(data))
+    controller.close()
+  } })
+  return new Response(stream.pipeThrough(new DecompressionStream('gzip')), { headers: { 'content-type': 'application/wasm' } })
+}
+// Keep the gzip bytes for engine restarts and scripts.
+export function takePacked(el) {
   el.remove()
-  return bytesOf(el.textContent).buffer
+  let bytes = new Uint8Array(Number(el.dataset.size))
+  let offset = 0
+  for (const node of el.childNodes) {
+    if (node.nodeType !== 3) continue
+    // A browser can split a text node inside a base64 quartet.
+    if (node.data.length % 4) {
+      const whole = bytesOf(el.textContent)
+      if (whole.length !== bytes.length) throw Error('Incomplete resource')
+      bytes = whole
+      offset = whole.length
+      break
+    }
+    if (bytes.setFromBase64) {
+      const { read, written } = bytes.subarray(offset).setFromBase64(node.data)
+      if (read !== node.data.length) throw Error('Invalid resource size')
+      offset += written
+    } else {
+      const chunk = bytesOf(node.data)
+      bytes.set(chunk, offset)
+      offset += chunk.length
+    }
+  }
+  if (offset !== bytes.length) throw Error('Incomplete resource')
+  el.replaceChildren()
+  return bytes.buffer
 }
 
 /** Something kept packed in the page. */
-export const unpack = el => unzip(new Blob([bytesOf(el.textContent)]))
+export const unpack = el => unzip(bytesOf(el.textContent).buffer)
 
 /** The licences of the works of others in this file. */
 export async function openNotices() {
