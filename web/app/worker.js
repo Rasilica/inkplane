@@ -126,7 +126,7 @@ function key(level, i, j) { return level + '/' + i + '/' + j }
 
 async function paint(x, y, width, height, draw = wasm.draw) {
   result(await draw(level, x / level, y / level, width, height))
-  const pixels = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, wasm.out() >>> 0, width * height * 4).slice(), width, height, { colorSpace })
+  const pixels = new ImageData(new Uint8ClampedArray(wasm.memory.buffer, wasm.out() >>> 0, width * height * 4), width, height, { colorSpace })
   if (!brush || brush.width !== width || brush.height !== height) {
     brush = new OffscreenCanvas(width, height)
     brushInk = brush.getContext('2d', { colorSpace })

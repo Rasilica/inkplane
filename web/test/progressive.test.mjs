@@ -9,6 +9,12 @@ for (const large of [true, false]) test(`first tiles for a ${large ? 'large' : '
   const queue = [], messages = [], calls = []
   let clock = 0
   Object.assign(worker.inside, {
+    ImageData: class {
+      constructor(data, width, height) {
+        assert.equal(data.buffer === worker.inside.engine.memory.buffer, true, 'reuse the draw buffer')
+        assert.equal(data.length, width * height * 4)
+      }
+    },
     setTimeout: fn => queue.push(fn), postMessage: msg => messages.push(msg),
     performance: { now: () => clock += 6 }, size: large ? 400 << 20 : 1024,
     engine: {
