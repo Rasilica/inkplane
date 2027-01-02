@@ -171,3 +171,28 @@ test('disk ranges skip the extra image planning pass', async () => {
   await runInContext('ranges = true; files = [{size: 400 << 20}]; wasm = engine; view = {x0:0,y0:0,x1:800,y1:600}; warmImages()', inside)
   assert.equal(plans, 0)
 })
+
+for (const action of ['save', 'share_keep']) {
+  test(action + ' releases partial output on error and snapshots reused memory on retry', async () => {
+    const { runInContext } = await import('node:vm')
+    const { inside } = new Worker()
+    const memory = new WebAssembly.Memory({ initial: 1 })
+    const data = new Uint8Array(memory.buffer)
+    const write = runInContext('host.write', inside)
+    let fail = true
+    function save() {
+      data[0] = 42
+      write(0, 1)
+      data[0] = 19
+      return fail ? 0 : 1
+    }
+    inside.engine = { memory, input: () => 0, out: () => 0, out_len: () => 0, share: () => 1, save, save_shared: save }
+    const run = runInContext('wasm = engine; actions.' + action, inside)
+    await assert.rejects(run({}))
+    assert.equal(runInContext('saved.length', inside), 0)
+    fail = false
+    const result = await run({})
+    assert.deepEqual([...new Uint8Array(await (result.file ?? result).arrayBuffer())], [42])
+    assert.equal(runInContext('saved.length', inside), 0)
+  })
+}

@@ -81,8 +81,15 @@ const host = {
       return 1
     } catch { return 0 }
   },
-  write(at, length) { saved.push(new Blob([bytes(at, length).slice()])) },
+  write(at, length) { saved.push(new Blob([bytes(at, length)])) },
   crashed(at, length) { crash = decoder.decode(bytes(at, length)) },
+}
+
+async function archive(save, light) {
+  try {
+    result(await save(light ? 1 : 0))
+    return new Blob(saved, { type: 'application/zip' })
+  } finally { saved = [] }
 }
 
 function give(data) {
@@ -413,12 +420,8 @@ const actions = {
     if (now?.size === from.size && now.name === from.name && now.lastModified === from.lastModified) files = [...files.slice(0, -1), from]
   },
   async save({ thumbnail, light }) {
-    saved = []
     give(new Uint8Array(thumbnail ?? 0))
-    result(await wasm.save(light ? 1 : 0))
-    const parts = saved
-    saved = []
-    return new Blob(parts, { type: 'application/zip' })
+    return archive(wasm.save, light)
   },
   /** Open a library from a file or a document of the first Inkplane. */
   async open_library({ name, from, document }) {
@@ -455,11 +458,7 @@ const actions = {
   /** The document as the room has it, and the changes the room does not have. */
   async share_keep({ light }) {
     const pending = (await step('store')).slice()
-    saved = []
-    result(await wasm.save_shared(light ? 1 : 0))
-    const file = new Blob(saved, { type: 'application/zip' })
-    saved = []
-    return { pending, file }
+    return { pending, file: await archive(wasm.save_shared, light) }
   },
   async share_resume({ pending }) { return sent(await step('resume', pending)) },
   /** What a copy of the document needs to make layers that fit into this one. */
