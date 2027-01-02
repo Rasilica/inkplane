@@ -59,6 +59,8 @@ struct Entry {
 #[derive(Default)]
 pub struct ImageCache {
     entries: FxHashMap<Key, Entry>,
+    // Recipe, dimensions and decoding usually need the same archive entry in succession.
+    pending: Option<(Text, Arc<[u8]>)>,
     sizes: FxHashMap<Text, Option<[u32; 2]>>,
     recipes: FxHashMap<Text, Option<Arc<Recipe>>>,
     bytes: usize,
@@ -76,12 +78,23 @@ impl ImageCache {
         self.profile = profile;
     }
 
+    fn encoded(&mut self, images: &dyn Images, hash: &Text, keep: bool) -> Option<Arc<[u8]>> {
+        let data = match self.pending.take() {
+            Some((key, bytes)) if key == *hash => bytes,
+            _ => images.image(hash)?,
+        };
+        if keep && data.len() <= 8 << 20 {
+            self.pending = Some((hash.clone(), data.clone()));
+        }
+        Some(data)
+    }
+
     /// Pixel size of a picture, read from its header.
     pub fn size(&mut self, images: &dyn Images, hash: &Text) -> Option<[u32; 2]> {
         if let Some(known) = self.sizes.get(hash) {
             return *known;
         }
-        let found = images.image(hash).and_then(|bytes| dimensions(&bytes));
+        let found = self.encoded(images, hash, true).and_then(|bytes| dimensions(&bytes));
         self.sizes.insert(hash.clone(), found);
         found
     }
@@ -90,7 +103,7 @@ impl ImageCache {
         if let Some(known) = self.recipes.get(hash) {
             return known.clone();
         }
-        let found = Recipe::of(&images.image(hash)?);
+        let found = Recipe::of(&self.encoded(images, hash, true)?);
         self.recipes.insert(hash.clone(), found.clone());
         found
     }
@@ -122,7 +135,7 @@ impl ImageCache {
         } else if let Some(recipe) = recipe {
             make(&recipe, layer, level, adjust, self.profile).map(Arc::new)
         } else {
-            images.image(hash).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile)).map(Arc::new)
+            self.encoded(images, hash, false).and_then(|bytes| decode(&bytes, level as u8, adjust, self.profile)).map(Arc::new)
         };
         let bytes = picture.as_ref().map_or(0, |p| p.pixmap.data().len() * 4);
         self.bytes += bytes;
@@ -240,6 +253,30 @@ fn halve(from: &image::RgbaImage) -> image::RgbaImage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_draw_reads_picture_once() {
+        use std::cell::Cell;
+        struct Source(Cell<usize>);
+        impl Images for Source {
+            fn image(&self, _: &str) -> Option<Arc<[u8]>> {
+                self.0.set(self.0.get() + 1);
+                let mut data = std::io::Cursor::new(Vec::new());
+                image::RgbaImage::new(4, 4).write_to(&mut data, image::ImageFormat::Png).unwrap();
+                Some(data.into_inner().into())
+            }
+        }
+        let source = Source(Cell::new(0));
+        let mut cache = ImageCache::default();
+        let hash = Text::from("picture");
+        let layer = Size::new(2.0, 2.0);
+        assert_eq!(cache.full(&source, &hash, layer), Some([4.0, 4.0]));
+        for _ in 0..2 {
+            assert!(cache.get(&source, &hash, layer, 0.5, None, false).is_some());
+        }
+        assert_eq!(source.0.get(), 1);
+        assert!(cache.pending.is_none());
+    }
 
     #[test]
     fn halving_ignores_the_colour_of_clear_pixels() {
