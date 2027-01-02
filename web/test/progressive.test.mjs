@@ -105,3 +105,68 @@ test('the window can start a sibling decoder without nested Worker support', asy
   await vm.runInContext('wasm = engine; view = {x0:0,y0:0,x1:512,y1:512}; warmImages()', inside)
   assert.deepEqual(calls, [1, 'remote', 0, 3, 'remote', 2, 5, 'remote', 4, 7, 'remote', 6])
 })
+
+async function edgeWorker(margin) {
+  const Thread = await startPage(true)
+  const { inside } = new Thread()
+  const queue = [], messages = [], calls = []
+  Object.assign(inside, {
+    setTimeout: fn => queue.push(fn), postMessage: msg => messages.push(msg),
+    performance: { now: () => 0 },
+    engine: {
+      memory: new WebAssembly.Memory({ initial: 16 }), out: () => 0, out_len: () => 0,
+      lacks: () => false, margin: () => margin, draw_draft: () => 1,
+      draw: (...args) => calls.push(args),
+    },
+  })
+  return { inside, queue, messages, calls }
+}
+
+test('large documents draw only visible edges and fill newly exposed pixels on pan', async () => {
+  const { inside, queue, messages, calls } = await edgeWorker(0)
+  vm.runInContext('wasm = engine; files = [{size: 1 << 27}]; look({level:2,x0:-100,y0:40,x1:0,y1:240})', inside)
+  while (queue.length) await queue.shift()()
+  assert.deepEqual(calls, [[2, -50, 20, 100, 200]])
+  const tile = messages.at(-1).tiles[0]
+  assert.deepEqual([tile.i, tile.j, tile.x, tile.y], [-1, 0, 412, 40])
+  vm.runInContext('plan()', inside)
+  while (queue.length) await queue.shift()()
+  assert.equal(calls.length, 1)
+  vm.runInContext('look({level:2,x0:-150,y0:40,x1:-50,y1:240})', inside)
+  while (queue.length) await queue.shift()()
+  assert.equal(calls.length, 2)
+  assert.ok(calls[1][3] <= 228 && calls[1][4] <= 328)
+  vm.runInContext('look({level:2,x0:-151,y0:40,x1:-51,y1:240})', inside)
+  while (queue.length) await queue.shift()()
+  assert.equal(calls.length, 2)
+  assert.ok(calls[1][1] <= -75 && calls[1][1] + calls[1][3] / 2 >= -25)
+})
+
+test('unpainted edges show the paper while a pan waits for tiles', async () => {
+  const { load } = await import('./modules.mjs')
+  const { takeTiles, dropTiles } = await load('tiles')
+  const original = globalThis.OffscreenCanvas
+  const alpha = []
+  globalThis.OffscreenCanvas = class {
+    getContext(_, options) { alpha.push(options.alpha); return { drawImage() {} } }
+  }
+  try {
+    const tiles = [100, 512].map((width, i) => ({
+      level: 1, i, j: 0, x: 0, y: 0, bitmap: { width, height: 512, close() {} },
+    }))
+    takeTiles({ tiles, drop: [], done: 1 })
+    assert.deepEqual(alpha, [true, false])
+  } finally { dropTiles(); globalThis.OffscreenCanvas = original }
+})
+
+test('a shared glass bitmap keeps both tile origins when the view cuts through it', async () => {
+  const { inside, queue, messages, calls } = await edgeWorker(1)
+  vm.runInContext('wasm = engine; files = [{size: 1 << 27}]; look({level:1,x0:450,y0:0,x1:450,y1:90})', inside)
+  assert.equal(queue.length, 0)
+  vm.runInContext('look({level:1,x0:450,y0:0,x1:600.5,y1:90.5})', inside)
+  while (queue.length) await queue.shift()()
+  assert.deepEqual(calls, [[1, 450, 0, 151, 91]])
+  const [a, b] = messages.at(-1).tiles
+  assert.equal(a.bitmap, b.bitmap)
+  for (const tile of [a, b]) assert.equal(tile.i * 512 + tile.x, 450)
+})

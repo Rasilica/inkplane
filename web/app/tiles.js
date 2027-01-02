@@ -15,7 +15,8 @@ export function takeTiles({ tiles: list, drop, done }) {
     let tile = tiles.get(key)
     if (!tile) {
       const canvas = new OffscreenCanvas(TILE, TILE)
-      tiles.set(key, tile = { level, i, j, canvas, ink: canvas.getContext('2d', { alpha: false, colorSpace }) })
+      const alpha = x > 0 || y > 0 || x + bitmap.width < TILE || y + bitmap.height < TILE
+      tiles.set(key, tile = { level, i, j, canvas, ink: canvas.getContext('2d', { alpha, colorSpace }) })
     }
     tile.ink.drawImage(bitmap, x, y)
   }

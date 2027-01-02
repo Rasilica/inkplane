@@ -118,7 +118,7 @@ function lack() {
 // Tiles the page holds, by key. The oldest come first.
 const held = new Map()
 let page = '', view = null, wanted = [], level = 0, restless = 0, pumping = false
-let brush, brushInk, drafting = false
+let brush, brushInk, drafting = false, crop
 // What the numbers of the document's colors mean, as a canvas calls it.
 let colorSpace = 'srgb'
 
@@ -139,17 +139,32 @@ function visible(i, j) {
   return i * TILE < view.x1 && (i + 1) * TILE > view.x0 && j * TILE < view.y1 && (j + 1) * TILE > view.y0
 }
 
-function plan() {
+// Edge tiles can cover just the part visible when the page opened.
+function ready(i, j) {
+  const area = held.get(key(level, i, j))
+  return area === true || (area && area.x0 <= Math.max(view.x0, i * TILE) &&
+    area.y0 <= Math.max(view.y0, j * TILE) && area.x1 >= Math.min(view.x1, (i + 1) * TILE) &&
+    area.y1 >= Math.min(view.y1, (j + 1) * TILE))
+}
+
+function plan(afterDraft = false) {
   plannedSlices.length = 0
   generation++
   warming = false
-  if (!view || !level) return
-  drafting = !held.size && files.some(file => file.size >= DRAFT_BYTES) && !!wasm.draw_draft
+  if (!view || !level || view.x1 <= view.x0 || view.y1 <= view.y0) { wanted = []; return }
+  const large = files.some(file => file.size >= DRAFT_BYTES) && !!wasm.draw_draft
+  drafting = !held.size && large
+  // After the first frame leave room for small pans without decoding a whole offscreen tile.
+  const step = drafting || afterDraft ? 1 : 64
+  crop = large && {
+    x0: Math.floor(view.x0 / step) * step, y0: Math.floor(view.y0 / step) * step,
+    x1: Math.ceil(view.x1 / step) * step, y1: Math.ceil(view.y1 / step) * step,
+  }
   const middle = [(view.x0 + view.x1) / 2 / TILE - .5, (view.y0 + view.y1) / 2 / TILE - .5]
   wanted = []
   for (let j = Math.floor(view.y0 / TILE); j * TILE < view.y1; j++)
     for (let i = Math.floor(view.x0 / TILE); i * TILE < view.x1; i++)
-      if (held.get(key(level, i, j)) !== true) wanted.push([i, j, Math.hypot(i - middle[0], j - middle[1])])
+      if (!ready(i, j)) wanted.push([i, j, Math.hypot(i - middle[0], j - middle[1])])
   wanted.sort((a, b) => b[2] - a[2])
   pump()
 }
@@ -233,18 +248,22 @@ function pump() {
     const tiles = [], shift = []
     while (wanted.length && performance.now() - start < SLICE) {
       const { i, j, w, h, part } = block()
-      const bitmap = await paint(i * TILE, j * TILE, w * TILE, h * TILE, drafting ? wasm.draw_draft : wasm.draw)
+      const left = crop ? Math.max(i * TILE, crop.x0) : i * TILE
+      const top = crop ? Math.max(j * TILE, crop.y0) : j * TILE
+      const right = crop ? Math.min((i + w) * TILE, crop.x1) : (i + w) * TILE
+      const bottom = crop ? Math.min((j + h) * TILE, crop.y1) : (j + h) * TILE
+      const bitmap = await paint(left, top, right - left, bottom - top, drafting ? wasm.draw_draft : wasm.draw)
       shift.push(bitmap)
       for (const [x, y] of part) {
         const name = key(level, x, y)
-        tiles.push({ level, i: x, j: y, x: (i - x) * TILE, y: (j - y) * TILE, bitmap })
+        tiles.push({ level, i: x, j: y, x: left - x * TILE, y: top - y * TILE, bitmap })
         held.delete(name)
-        held.set(name, !drafting)
+        held.set(name, drafting ? false : crop || true)
       }
     }
     // Draft tiles remain dirty. Yield to the window before decoding the full pictures.
     if (drafting && !wanted.length && tiles.length) {
-      plan()
+      plan(true)
       warming = typeof MessageChannel === 'function' && !!wasm.plan_images
     }
     lack()
