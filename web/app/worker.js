@@ -35,19 +35,31 @@ function serial(run) {
 
 // Batch adjacent 64 KiB engine reads without retaining a buffer per tab.
 const READ_AHEAD = 512 * 1024
-let blockSource, blockOffset, blockBytes
+let activeSlice
+// Image planning reads compressed pictures again during decoding. Keep at most 24 MiB for this pass.
+const plannedSlices = []
+// The first pass may include an archive header that later reads skip.
+const PLAN_BYTES = READ_AHEAD + 4096
+const PLAN_LIMIT = Math.floor((24 << 20) / PLAN_BYTES)
+let planningSlices = false
+
 async function readRange(file, offset, at, length) {
   const source = file < 2 ? files[file] : books[file - 2]
   if (source?.data) return host.read(file, offset, at, length)
   if (!source || offset < 0 || offset + length > source.size) return 0
-  if (source === blockSource && offset >= blockOffset && offset + length <= blockOffset + blockBytes.byteLength) {
-    bytes(at, length).set(new Uint8Array(blockBytes, offset - blockOffset, length))
+  const covers = p => p?.source === source && offset >= p.offset && offset + length <= p.offset + p.part.byteLength
+  if (!covers(activeSlice)) {
+    const match = plannedSlices.findIndex(covers)
+    if (match >= 0) activeSlice = plannedSlices.splice(match, 1)[0]
+  }
+  if (covers(activeSlice)) {
+    bytes(at, length).set(new Uint8Array(activeSlice.part, offset - activeSlice.offset, length))
     return 1
   }
   const { port1, port2 } = new MessageChannel()
   let timer
   try {
-    const size = Math.min(source.size - offset, Math.max(length, READ_AHEAD))
+    const size = Math.min(source.size - offset, Math.max(length, planningSlices ? PLAN_BYTES : READ_AHEAD))
     const reply = new Promise(resolve => {
       timer = setTimeout(() => resolve(null), 30000)
       port1.onmessage = event => resolve(event.data)
@@ -56,10 +68,9 @@ async function readRange(file, offset, at, length) {
     const part = await reply
     if (part?.byteLength !== size) return 0
     bytes(at, length).set(new Uint8Array(part, 0, length))
-    if (size <= READ_AHEAD) {
-      blockSource = source
-      blockOffset = offset
-      blockBytes = part
+    if (size <= PLAN_BYTES) {
+      activeSlice = { source, offset, part }
+      if (planningSlices && plannedSlices.length < PLAN_LIMIT) plannedSlices.push(activeSlice)
     }
     return 1
   } catch { return 0 }
@@ -129,6 +140,7 @@ function visible(i, j) {
 }
 
 function plan() {
+  plannedSlices.length = 0
   generation++
   warming = false
   if (!view || !level) return
@@ -194,7 +206,10 @@ async function warmImages() {
   const width = Math.ceil(view.x1 - view.x0), height = Math.ceil(view.y1 - view.y0)
   if (globalThis.navigator?.hardwareConcurrency < 2 || globalThis.navigator?.deviceMemory <= 2) return
   if (width * height > 4000000 || width > 4096 || height > 4096) return
-  const count = await wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height)
+  let count
+  planningSlices = true
+  try { count = await wasm.plan_images(level, view.x0 / level, view.y0 / level, width, height) }
+  finally { planningSlices = false }
   if (count < 8) return
   // WebKit can start a worker from the page even when nested workers fail.
   const { port1, port2 } = new MessageChannel()
@@ -235,6 +250,7 @@ function pump() {
     lack()
     if (tiles.length) postMessage({ type: 'tiles', tiles, drop: evict(), done: wanted.length ? 0 : level }, shift)
     if (wanted.length) pump()
+    else plannedSlices.length = 0
   }))
 }
 
@@ -450,7 +466,8 @@ const actions = {
 
 // The page drops its tiles by itself when it asks for another document.
 function reset() {
-  blockSource = blockBytes = undefined
+  plannedSlices.length = 0
+  activeSlice = undefined
   generation++
   warming = false
   held.clear()
